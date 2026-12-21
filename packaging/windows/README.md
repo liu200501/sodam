@@ -40,13 +40,12 @@ Start-Process .\sodam-<版本>-windows-x64-setup.exe -Wait -PassThru `
 3. 静默安装（`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`）：退出码 0。
 4. 开始安装前点取消：用户的 SodaM 不被杀掉。
 
-- 日志目录 `%LOCALAPPDATA%\sodam\logs` 与缓存目录 `%LOCALAPPDATA%\sodam\audio`、
-  `%LOCALAPPDATA%\sodam\covers` 是兄弟目录；「清空缓存」不应删除日志。
-- 多个构建或实例共用同一个用户数据目录。验收前先退出旧实例，避免旧进程继续写日志或占用文件。
+- 便携版数据都在程序目录：`logs/` 与 `cache/`（其下 `audio/`、`covers/`、`scenes/`）是兄弟目录；「清空缓存」不应删除日志。
+- 多个构建或实例共用同一个程序目录。验收前先退出旧实例，避免旧进程继续写日志或占用文件。
 - 日志敏感字段粗查：
 
 ```powershell
-Select-String -Path "$env:LOCALAPPDATA\sodam\logs\sodam.log" `
+Select-String -Path ".\logs\sodam.log" `
   -Pattern 'cookie|authorization|x-helios|x-medusa|token' -CaseSensitive:$false
 ```
 

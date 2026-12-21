@@ -188,13 +188,15 @@ scripts/run.sh
 
 ## 配置
 
-配置文件（随平台不同）：
+便携版：所有数据都放在**程序可执行文件所在目录**，不写系统盘用户目录：
 
-| 平台 | 路径 |
+| 数据 | 路径 |
 | --- | --- |
-| Linux | `~/.config/sodam/config.json` |
-| macOS | `~/Library/Application Support/sodam/config.json` |
-| Windows | `%APPDATA%\sodam\config.json` |
+| 配置 | `<程序目录>/config.json` |
+| 日志 | `<程序目录>/logs/` |
+| 缓存 | `<程序目录>/cache/`（音频、封面、场景缓存） |
+
+可用 `SODAM_DATA_DIR` 把整个数据根目录改到别处。
 
 环境变量只在配置字段为空时补全。常用配置：
 
@@ -242,6 +244,7 @@ SodaM 默认内置一个公共签名服务，未部署 `libmssdk` 的用户也�
 | `SODAM_VOLUME` | 启动音量覆盖，范围 0–1；开发测试可设为 `0` |
 | `SODAM_CONFIG_PATH` | 使用独立配置文件，便于隔离测试实例 |
 | `SODAM_CACHE_DIR` | 缓存根目录，其下使用 `audio/`、`covers/` 与贡献者图 `contributors.svg`；可放到其他磁盘 |
+| `SODAM_DATA_DIR` | 便携版数据根目录；默认是程序可执行文件所在目录 |
 | `SODAM_SLOW_SAVE_MS` | 只用调试构建：每次保存配置前先睡这么多毫秒，用来验收慢盘/写锁占用时界面不冻结（#197） |
 
 ## 开发
@@ -321,7 +324,7 @@ sodam
 # 升级：从 Releases 下载新版本 .deb 后覆盖安装
 sudo apt install ./sodam_<新版本>_${arch}.deb
 
-# 卸载；~/.config/sodam 里的配置和登录状态会保留
+# 卸载；程序目录里的 config.json、logs/、cache/ 会保留
 sudo apt remove sodam
 ```
 
@@ -473,8 +476,7 @@ open -a SodaM
 
 从启动台或 Finder 打开 **SodaM**，首次启动会进入设置页，按提示扫码登录后即可使用。
 后续升级时，从 [Releases](https://github.com/sodahub-org/sodam/releases/latest) 下载新版本，
-重复步骤 2 覆盖到 `/Applications` 即可（配置在
-`~/Library/Application Support/sodam/`，不会丢失）。
+重复步骤 2 覆盖到 `/Applications` 即可（配置和缓存都在程序所在目录，不会丢失）。
 
 ## Windows 下载安装（x64）
 
@@ -528,8 +530,8 @@ if ($expected -ne $actual) { throw "SHA256 mismatch!" } else { "SHA256 OK" }
 当前发行包未经代码签名，首次运行可能弹出
 **「Windows 已保护你的电脑」**：点击「更多信息」→「仍要运行」即可。
 
-首次启动会进入设置页，按提示扫码登录后即可使用。配置保存在
-`%APPDATA%\sodam\config.json`，升级安装不会影响配置。
+首次启动会进入设置页，按提示扫码登录后即可使用。配置保存在程序所在目录的
+`config.json`，升级安装不会影响配置。
 
 ### 卸载
 

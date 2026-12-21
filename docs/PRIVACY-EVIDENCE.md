@@ -48,12 +48,10 @@ rg -n "SignRequest|serde_json::to_vec|post_json|head" libresoda/src/soda/signatu
 ### 本地保存
 
 - `sodam/crates/sodam-core/src/config.rs` 定义配置字段和原子写盘；
-- SodaM 客户端配置可能在 Windows `%APPDATA%\\sodam\\config.json`、
-  Linux `~/.config/sodam/config.json`、
-  macOS `~/Library/Application Support/sodam/config.json`；
+- SodaM 便携版客户端配置在程序目录 `<程序目录>/config.json`；
 - 配置中的 Cookie、签名 Token、设备标识和搜索历史只保存在本地，
   除非用户把该文件自行上传或导出；
-- 音频与封面缓存只写入本地缓存目录。
+- 音频与封面缓存只写入 `<程序目录>/cache/`。
 - Unix 单实例 socket 只用于激活已有窗口，见
   `sodam/crates/sodam/src/single_instance.rs`；不含账号或播放记录。
 - Windows 单实例用会话内命名互斥体和命名事件，事件只表示「又有人启动了一次」，

@@ -229,20 +229,7 @@ pub fn log_dir() -> PathBuf {
 }
 
 fn default_log_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    let platform = Platform::Windows;
-    #[cfg(target_os = "macos")]
-    let platform = Platform::MacOS;
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let platform = Platform::Linux;
-
-    resolve_platform_log_dir(
-        platform,
-        dirs::data_local_dir().as_deref(),
-        dirs::state_dir().as_deref(),
-        dirs::data_dir().as_deref(),
-        dirs::home_dir().as_deref(),
-    )
+    crate::paths::logs_dir()
 }
 
 // Howard Hinnant 民用历算法转换：将自 UNIX_EPOCH 以来的天数转换为年月日

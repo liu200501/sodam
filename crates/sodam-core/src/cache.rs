@@ -196,11 +196,7 @@ pub fn root_dir() -> PathBuf {
     std::env::var_os(CACHE_DIR_ENV_KEY)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::cache_dir()
-                .unwrap_or_else(std::env::temp_dir)
-                .join("sodam")
-        })
+        .unwrap_or_else(crate::paths::cache_dir)
 }
 
 // libresoda 可续传路径在暂存目标旁落盘的一族文件后缀。保护键与 24 小时

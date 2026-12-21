@@ -18,6 +18,7 @@ pub mod log_outlet;
 pub mod login;
 pub mod mem;
 pub mod models;
+pub mod paths;
 pub mod play_failure;
 pub mod play_report;
 pub mod playback_trace;

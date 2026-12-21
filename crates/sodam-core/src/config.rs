@@ -1,4 +1,4 @@
-//! 应用配置（`~/.config/sodam/config.json`）。
+//! 应用配置（便携版：`<程序目录>/config.json`）。
 
 use crate::log_outlet::{log_event, LogLevel, LogTopic};
 use anyhow::Context;
@@ -1044,10 +1044,7 @@ impl Settings {
         if let Some(path) = std::env::var_os("SODAM_CONFIG_PATH").filter(|path| !path.is_empty()) {
             return path.into();
         }
-        dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("sodam")
-            .join("config.json")
+        crate::paths::config_file()
     }
 
     /// 读配置；文件不存在时返回默认值（不报错）。
@@ -1102,8 +1099,8 @@ impl Settings {
         // 才能决定这份身份，否则身份先生成落盘，环境变量永远补不进去（#186）。
         // 已存的身份非空，照旧优先于环境变量。
         settings.fill_login_device_from_env();
-        // 老版本把登录设备身份存在 libresoda 自己的文件里；首次升级时搬进 config.json，
-        // 保住已经积累的服务端设备信誉。之后二维码只使用配置里的这份身份。
+        // 便携版不再读取 libresoda 落在系统用户目录里的旧设备文件；
+        // 身份只在 portable config.json 里生成并保存。
         let changed = if settings.ensure_login_device() {
             // 只记「初始化过」这件事，不记 device_id/install_id 本身。
             log_event(
@@ -1252,15 +1249,14 @@ impl Settings {
 
     /// 确保配置里有合法的扫码登录设备身份；返回是否发生了生成/迁移。
     ///
-    /// 优先迁移 libresoda 旧文件里的身份，其次生成一份新的。生成结果由调用方
-    /// 随配置落盘（`load_from` 会自动保存）。
+    /// 生成一份新的登录设备身份；结果由调用方随配置落盘
+    /// （`load_from` 会自动保存）。便携版不读取系统用户目录下的旧文件。
     pub fn ensure_login_device(&mut self) -> bool {
         let current = self.login_device();
         if current.is_valid() {
             return false;
         }
-        let device = libresoda::soda::qr_login::load_persisted_device()
-            .unwrap_or_else(libresoda::soda::qr_login::QrDevice::generate);
+        let device = libresoda::soda::qr_login::QrDevice::generate();
         self.login_device_id = device.device_id;
         self.login_install_id = device.install_id;
         true

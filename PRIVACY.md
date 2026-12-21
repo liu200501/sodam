@@ -25,17 +25,17 @@ SodaM 项目不运营广告或用户画像服务，也不读取其他应用的�
 - 音频及封面缓存；
 - 诊断日志。
 
-配置位置按平台分别是：
+便携版把以下文件都放在程序可执行文件所在目录：
 
-- Windows：`%APPDATA%\sodam\config.json`
-- Linux：`~/.config/sodam/config.json`
-- macOS：`~/Library/Application Support/sodam/config.json`
+- 配置：`<程序目录>/config.json`
+- 缓存：`<程序目录>/cache/`
+- 日志：`<程序目录>/logs/sodam.log`
 
 这些文件默认只保存在本机。由于配置含有登录凭据，请勿公开或与他人互换
 配置文件。退出登录或删除配置可移除本地登录信息；清除缓存可移除音频和封面。
-音频和封面缓存写入系统缓存目录下的 `sodam/`，可用 `SODAM_CACHE_DIR` 改到
-其他本地目录。诊断日志写入各平台用户数据目录下的 `sodam/logs/`，可用 `SODAM_LOG_DIR`
-改到其他本地目录。Unix 系统还可能创建一个只用于识别应用是否已启动的本地 socket；
+音频和封面缓存写入 `<程序目录>/cache/`，可用 `SODAM_CACHE_DIR` 或 `SODAM_DATA_DIR`
+改到其他本地目录。诊断日志写入 `<程序目录>/logs/`，可用 `SODAM_LOG_DIR` 改到其他本地目录。
+Unix 系统还可能创建一个只用于识别应用是否已启动的本地 socket；
 它不包含账号数据。
 
 ## 3. 向汽水音乐官方服务发送的数据
@@ -82,11 +82,9 @@ SodaM 不服务器曲库或歌曲文件。歌曲、封面、歌词和其他内�
 
 ## 5. 本机诊断日志
 
-SodaM 默认在本机记录诊断日志，以便在播放异常时定位问题。日志文件写入各平台的用户数据目录：
+SodaM 默认在本机记录诊断日志，以便在播放异常时定位问题。日志文件写入程序所在目录：
 
-- Windows：`%LOCALAPPDATA%\sodam\logs\sodam.log`
-- Linux：`~/.local/state/sodam/logs/sodam.log`（遵循 `XDG_STATE_HOME`）
-- macOS：`~/Library/Application Support/sodam/logs/sodam.log`
+- `<程序目录>/logs/sodam.log`
 
 第二次启动、用于叫醒已有窗口的那次进程会单独写同目录下的 `sodam-secondary.log`：
 它不碰 `sodam.log`，而且只在叫醒失败、有线索要记时才创建。

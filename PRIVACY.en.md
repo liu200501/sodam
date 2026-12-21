@@ -29,17 +29,18 @@ To provide sign-in and playback, SodaM stores the following on the local device:
 - cached audio and artwork;
 - diagnostic logs.
 
-The configuration file is stored at `%APPDATA%\sodam\config.json` on Windows,
-`~/.config/sodam/config.json` on Linux, and
-`~/Library/Application Support/sodam/config.json` on macOS.
+The portable build keeps all data next to the executable:
+
+- Configuration: `<program dir>/config.json`
+- Cache: `<program dir>/cache/`
+- Logs: `<program dir>/logs/sodam.log`
 
 The configuration contains credentials and should not be published or exchanged.
 Signing out or deleting the configuration removes local sign-in information.
 Clearing the cache removes cached audio and artwork.
-Audio and artwork caches are written beneath a `sodam/` directory in the
-system cache directory and can be redirected to another local directory with
-`SODAM_CACHE_DIR`. Diagnostic logs are written beneath `sodam/logs/` in the user
-data directory and can be redirected with `SODAM_LOG_DIR`. Unix systems may also
+Audio and artwork caches are written beneath `<program dir>/cache/` and can be
+redirected with `SODAM_CACHE_DIR` or `SODAM_DATA_DIR`. Diagnostic logs are written
+beneath `<program dir>/logs/` and can be redirected with `SODAM_LOG_DIR`. Unix systems may also
 create a local socket used only to detect an already-running application instance;
 it contains no account data.
 
@@ -98,11 +99,9 @@ are not used for advertising or profiling.
 
 ## Diagnostic Logs
 
-SodaM writes diagnostic logs to local files by default to help troubleshoot playback issues. Log files are saved in the user data directory on each platform:
+SodaM writes diagnostic logs to local files by default to help troubleshoot playback issues. Log files are saved next to the executable:
 
-- Windows: `%LOCALAPPDATA%\sodam\logs\sodam.log`
-- Linux: `~/.local/state/sodam/logs/sodam.log` (respecting `XDG_STATE_HOME`)
-- macOS: `~/Library/Application Support/sodam/logs/sodam.log`
+- `<program dir>/logs/sodam.log`
 
 A second launch, the one that wakes an already running window, writes its own
 `sodam-secondary.log` in the same directory: it never touches `sodam.log`, and
