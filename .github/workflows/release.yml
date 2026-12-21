@@ -22,106 +22,7 @@ env:
   RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
 
 jobs:
-  linux-package:
-    name: Linux ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 钉在 24.04，别换回 ubuntu-latest：镜像的 GCC 若默认 amd64v3（--with-arch-64=x86-64-v3），
-          # C 依赖会被编成 AVX2/BMI2，没有这些指令的老 CPU 一发起 HTTPS 就 SIGILL（#306）。
-          # 换 runner 前先看下面那道护栏会不会红。
-          - arch: x86_64
-            runner: ubuntu-24.04
-            cflags_x86_64: '-march=x86-64 -mtune=generic'
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config git \
-            libasound2-dev libdbus-1-dev libfontconfig1-dev \
-            libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libxcb1-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # C 侧基线只给 x86_64 传；aarch64 没有这个键，取到空串（cc 按 target 取名，本来也读不到）。
-      - name: Build release binary
-        env:
-          CFLAGS_x86_64_unknown_linux_gnu: ${{ matrix.cflags_x86_64 }}
-        run: cargo build --release --locked --workspace
-
-      # 产物护栏（#306）：C 侧一旦带上 AVX2/BMI2，老 CPU 会在 TLS 握手时直接 SIGILL。
-      - name: Check x86_64 ISA baseline (ring x25519 C path)
-        if: matrix.arch == 'x86_64'
-        run: scripts/check-x86-64-baseline.sh target/release/sodam
-
-      - name: Create pacman package
-        run: |
-          package=$(packaging/make-linux-package.sh '${{ matrix.arch }}')
-          test "$(uname -m)" = '${{ matrix.arch }}'
-          test -s "$package"
-          test -s "$package.sha256"
-          mkdir -p release
-          mv "$package" "$package.sha256" release/
-
-      - name: Create Debian package
-        run: |
-          package=$(packaging/deb/make-deb.sh '${{ matrix.arch }}')
-          test -s "$package"
-          test -s "$package.sha256"
-          case '${{ matrix.arch }}' in
-            x86_64) deb_arch=amd64 ;;
-            aarch64) deb_arch=arm64 ;;
-            *) echo "unsupported architecture: ${{ matrix.arch }}" >&2; exit 1 ;;
-          esac
-          test "$(dpkg-deb --field "$package" Architecture)" = "$deb_arch"
-          dpkg-deb --contents "$package" | grep -Eq ' \./usr/bin/sodam$'
-          dpkg-deb --info "$package"
-          mv "$package" "$package.sha256" release/
-
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sodam-linux-${{ matrix.arch }}
-          path: release/*
-          if-no-files-found: error
-          retention-days: 7
-
-  macos-app:
-    name: macOS arm64 .app
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      # Metal shader 编译需要完整版 Xcode，macOS runner 镜像自带。
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Build release binary
-        run: cargo build --release --locked --workspace
-
-      - name: Create macOS app bundle
-        run: |
-          package=$(packaging/macos/make-macos-app.sh)
-          test -s "$package"
-          test -s "$package.sha256"
-          mkdir -p release
-          mv "$package" "$package.sha256" release/
-
-      - name: Upload app artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sodam-macos-aarch64
-          path: release/*
-          if-no-files-found: error
-          retention-days: 7
-
+  # 只构建 Windows x64（AMD64）：本地不编译，构建与测试统一交给远端 Windows CI。
   windows-package:
     name: Windows x64 installer
     runs-on: windows-2022
@@ -161,8 +62,8 @@ jobs:
 
   github-release:
     name: Publish GitHub Release
-    needs: [linux-package, macos-app, windows-package]
-    runs-on: ubuntu-latest
+    needs: [windows-package]
+    runs-on: windows-2022
     permissions:
       contents: write
     steps:
@@ -173,20 +74,22 @@ jobs:
           fetch-depth: 1
 
       - name: Fetch tag object
-        run: git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}" --no-tags
+        run: git fetch --force origin "refs/tags/${env:RELEASE_TAG}:refs/tags/${env:RELEASE_TAG}" --no-tags
 
       - name: Read changelog from tag message
         id: tagnotes
+        shell: pwsh
         run: |
-          notes=$(git tag -l --format='%(contents)' "${RELEASE_TAG}")
-          if [ -z "$notes" ]; then
-            notes="（本次发布未附更新说明：请用附注 tag 携带 changelog）"
-          fi
-          {
-            echo 'notes<<RELEASE_NOTES_EOF'
-            printf '%s\n' "$notes"
-            echo 'RELEASE_NOTES_EOF'
-          } >> "$GITHUB_OUTPUT"
+          $notes = git tag -l --format='%(contents)' $env:RELEASE_TAG
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "（本次发布未附更新说明：请用附注 tag 携带 changelog）"
+          }
+          $text = "notes<<RELEASE_NOTES_EOF`n$notes`nRELEASE_NOTES_EOF`n"
+          [System.IO.File]::AppendAllText(
+            $env:GITHUB_OUTPUT,
+            $text,
+            [System.Text.UTF8Encoding]::new($false)
+          )
 
       - name: Download package artifacts
         uses: actions/download-artifact@v4
@@ -195,10 +98,15 @@ jobs:
           merge-multiple: true
 
       - name: Generate release checksums
+        shell: pwsh
         run: |
-          cd release
-          rm -f SHA256SUMS
-          sha256sum *.pkg.tar.zst *.deb *.zip *.exe > SHA256SUMS
+          Set-Location release
+          Remove-Item SHA256SUMS -ErrorAction SilentlyContinue
+          $lines = Get-ChildItem -File -Filter *.exe | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Path SHA256SUMS -Encoding ascii
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -212,25 +120,11 @@ jobs:
 
             Packages built by GitHub Actions.
 
-            Linux (pacman):
-            - `x86_64` pacman package
-            - `aarch64` pacman package
-
-            Linux (Debian/Ubuntu):
-            - `amd64` deb package (x86_64)
-            - `arm64` deb package (aarch64)
-
-            macOS (Apple Silicon, unsigned / ad-hoc signed):
-            - `aarch64` `.app` zip，首次打开见 README「macOS 下载安装」
-
             Windows (x64 installer, per-user):
             - `windows-x64` 安装包，双击安装，见 README「Windows 下载安装」
 
             - `SHA256SUMS`
           files: |
-            release/*.pkg.tar.zst
-            release/*.deb
-            release/*.zip
             release/*.exe
             release/SHA256SUMS
           draft: false
