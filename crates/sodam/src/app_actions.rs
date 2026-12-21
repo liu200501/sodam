@@ -2666,6 +2666,7 @@ impl Root {
             Some(scene) => QueueOrigin::FeedMode(scene.sub_queue_type.clone()),
             None => QueueOrigin::Feed,
         };
+        let supports_play_mode = origin.supports_play_mode();
         // 队列已经就位，自己留下的切换态必须在这里终结。
         //
         // `switching_queue` 会让歌词页整页停在「正在切换」的加载态
@@ -2687,7 +2688,7 @@ impl Root {
         self.new_playback_round();
         self.queue_origin = origin;
         // 听歌模式/电台固定列表循环；推荐页保留用户选择的播放模式（支持循环播放）。
-        if !origin.supports_play_mode() {
+        if !supports_play_mode {
             self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
             self.queue.reset_shuffle_round();
         }
