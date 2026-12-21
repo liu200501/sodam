@@ -1,6 +1,6 @@
 name: Audit
 
-# 依赖漏洞检查单独一条 workflow。不塞进 ci.yml：那边是三平台构建矩阵，
+# 依赖漏洞检查单独一条 workflow。不塞进 ci.yml：那边只跑 Windows x64 构建与测试，
 # 每周定时会白跑一遍；这里只读 Cargo.lock、不编译，正常几十秒。
 #
 # 已知盲区（数字随锁文件变化）：当前 39 个包来自 7 个 git 源（gpui、libresoda、
