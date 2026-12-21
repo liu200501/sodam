@@ -111,6 +111,7 @@ fn slot_label(root: &Root, slot: Slot) -> &'static str {
         Slot::Next => root.tr("下一首"),
         Slot::VolumeUp => root.tr("音量加"),
         Slot::VolumeDown => root.tr("音量减"),
+        Slot::PlayMode => root.tr("切换播放模式"),
     }
 }
 
@@ -209,6 +210,21 @@ fn reject(root: &mut Root, slot: Slot, note: ShortcutNote, announce: bool) {
             crate::ui::message::MessageKind::Warning,
             text,
             Some("shortcut-conflict"),
+        );
+    } else {
+        root.set_status_text(text);
+    }
+}
+
+/// 全局快捷键行的拒绝落点（与 [`reject`] 相同，只是写到全局行提示上）。
+fn reject_global(root: &mut Root, slot: Slot, note: ShortcutNote, announce: bool) {
+    let text = shortcut_note_text(root, note);
+    root.global_shortcut_note = Some((slot, note));
+    if announce {
+        root.notify_message(
+            crate::ui::message::MessageKind::Warning,
+            text,
+            Some("global-shortcut-conflict"),
         );
     } else {
         root.set_status_text(text);
@@ -320,6 +336,7 @@ fn shortcut_row(root: &Root, slot: Slot, cx: &mut Context<Root>) -> AnyElement {
                             if capturing {
                                 root.shortcut_capture = None;
                             } else {
+                                root.global_shortcut_capture = None;
                                 root.shortcut_capture = Some(slot);
                                 window.focus(&root.shortcut_focus, cx);
                             }
@@ -389,7 +406,7 @@ pub(crate) fn section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .text_size(theme::Text::Large.size())
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(root.tr("快捷键")),
+                .child(root.tr("应用内快捷键")),
         )
         .child(
             div()
@@ -495,6 +512,332 @@ pub(crate) fn section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 } else {
                     theme::border()
                 })
+                .children(rows),
+        )
+        .into_any_element()
+}
+
+/// 全局快捷键状态说明（设置页卡片顶部）。
+fn global_status_hint(root: &Root) -> (&'static str, gpui::Rgba) {
+    match root.global_hotkey_status {
+        crate::global_shortcuts::Status::Disabled => (
+            root.tr("开启后，应用在后台时也能响应下面的按键"),
+            theme::text_muted(),
+        ),
+        crate::global_shortcuts::Status::NoBindings => {
+            (root.tr("已开启，但还没录制全局快捷键"), theme::text_muted())
+        }
+        crate::global_shortcuts::Status::Active => (root.tr("全局快捷键已生效"), theme::accent()),
+        crate::global_shortcuts::Status::Partial => (
+            root.tr("部分全局快捷键注册失败，可能已被其他程序占用"),
+            theme::warning(),
+        ),
+        crate::global_shortcuts::Status::Failed => (
+            root.tr("全局快捷键注册失败，可能已被其他程序占用"),
+            theme::warning(),
+        ),
+        crate::global_shortcuts::Status::Unsupported => (
+            root.tr("当前桌面环境不支持全局快捷键；应用内快捷键与系统媒体键仍可用"),
+            theme::warning(),
+        ),
+    }
+}
+
+/// 全局快捷键的一行：动作名 + 当前按键 + 录制/清除。
+fn global_shortcut_row(root: &Root, slot: Slot, cx: &mut Context<Root>) -> AnyElement {
+    let capturing = root.global_shortcut_capture == Some(slot);
+    let stored = shortcuts::global_keystroke_of(&root.settings, slot);
+    let current = if capturing {
+        root.tr("按下新的组合键…（Esc 取消）").to_string()
+    } else if stored.is_empty() {
+        root.tr("未设置").to_string()
+    } else {
+        display_keystroke(stored)
+    };
+    let injected = root
+        .global_shortcut_note
+        .as_ref()
+        .filter(|(note_slot, _)| *note_slot == slot)
+        .map(|(_, note)| *note);
+    let note: Option<String> = if capturing {
+        injected.map(|note| shortcut_note_text(root, note))
+    } else if !stored.is_empty() && !shortcuts::is_global_bindable_source(stored) {
+        Some(
+            root.tr("这一行的按键无法用于全局快捷键，未生效")
+                .to_string(),
+        )
+    } else if let Some(note) = injected {
+        Some(shortcut_note_text(root, note))
+    } else if !stored.is_empty() {
+        shortcuts::global_shortcut_conflict(&root.settings, slot, stored)
+            .map(|conflict| inactive_message(root, conflict))
+    } else {
+        None
+    };
+    let slot_key = slot.element_id();
+    let action_button = |id: String, label: &'static str, primary: bool| {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(28.0))
+            .px(px(theme::space::SM))
+            .rounded(px(theme::radius::ROW))
+            .cursor_pointer()
+            .text_size(theme::Text::Small.size())
+            .text_color(if primary {
+                theme::accent()
+            } else {
+                theme::text_muted()
+            })
+            .hover(|style| style.bg(theme::surface_hover()))
+            .child(label)
+    };
+    let (button_id, button_label, is_primary) = if capturing {
+        (
+            format!("global-shortcut-cancel-{slot_key}"),
+            root.tr("取消"),
+            false,
+        )
+    } else {
+        (
+            format!("global-shortcut-start-{slot_key}"),
+            root.tr("录制"),
+            true,
+        )
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::space::MD))
+        .px(px(theme::space::MD))
+        .py(px(theme::space::SM))
+        .child(
+            div()
+                .text_size(theme::Text::Body.size())
+                .text_color(theme::text())
+                .child(slot_label(root, slot)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::space::SM))
+                .child(
+                    div()
+                        .min_w(px(96.0))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(theme::Text::Small.size())
+                                .text_color(if capturing {
+                                    theme::accent()
+                                } else if stored.is_empty() {
+                                    theme::text_faint()
+                                } else {
+                                    theme::text_muted()
+                                })
+                                .child(current),
+                        )
+                        .children(note.map(|note| {
+                            div()
+                                .text_size(theme::Text::Tiny.size())
+                                .text_color(theme::accent())
+                                .child(note)
+                        })),
+                )
+                .child(
+                    action_button(button_id, button_label, is_primary).on_click(cx.listener(
+                        move |root, _event: &ClickEvent, window, cx| {
+                            root.clear_shortcut_note();
+                            if capturing {
+                                root.global_shortcut_capture = None;
+                            } else {
+                                root.shortcut_capture = None;
+                                root.global_shortcut_capture = Some(slot);
+                                window.focus(&root.global_shortcut_focus, cx);
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+                .when(!capturing && !stored.is_empty(), |this| {
+                    this.child(
+                        action_button(
+                            format!("global-shortcut-clear-{slot_key}"),
+                            root.tr("清除"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            move |root, _event: &ClickEvent, _window, cx| {
+                                root.clear_shortcut_note();
+                                shortcuts::set_global_keystroke(
+                                    &mut root.settings,
+                                    slot,
+                                    String::new(),
+                                );
+                                root.global_shortcut_capture = None;
+                                root.shortcuts_dirty.store(true, Ordering::Release);
+                                root.save_settings();
+                                root.set_status_text(root.localized("全局快捷键已清除", &[]));
+                                cx.notify();
+                            },
+                        )),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+/// 设置页 → 全局快捷键板块。
+pub(crate) fn global_section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    let enabled = root.settings.global_shortcuts_enabled;
+    let capturing = root.global_shortcut_capture.is_some();
+    let (status_text, status_color) = global_status_hint(root);
+    let rows: Vec<AnyElement> = Slot::ALL
+        .into_iter()
+        .map(|slot| global_shortcut_row(root, slot, cx))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::space::XS))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(theme::space::MD))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::space::XS))
+                        .child(
+                            div()
+                                .text_size(theme::Text::Large.size())
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme::text())
+                                .child(root.tr("全局快捷键")),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::Text::Small.size())
+                                .text_color(status_color)
+                                .child(status_text),
+                        ),
+                )
+                .child(crate::ui::switch::render(
+                    "global-shortcuts-toggle",
+                    enabled,
+                    |root, _window, cx| {
+                        root.clear_shortcut_note();
+                        root.settings.global_shortcuts_enabled =
+                            !root.settings.global_shortcuts_enabled;
+                        root.global_shortcut_capture = None;
+                        root.shortcuts_dirty.store(true, Ordering::Release);
+                        root.save_settings();
+                        let status = if root.settings.global_shortcuts_enabled {
+                            root.tr("已开启全局快捷键").to_string()
+                        } else {
+                            root.tr("已关闭全局快捷键").to_string()
+                        };
+                        root.set_status_text(status);
+                        cx.notify();
+                    },
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .id("global-shortcut-card")
+                .track_focus(&root.global_shortcut_focus)
+                .when(capturing, |this| {
+                    this.key_context(crate::shortcuts::CAPTURING_CONTEXT)
+                })
+                .on_key_down(cx.listener(|root, event: &KeyDownEvent, _window, cx| {
+                    let Some(slot) = root.global_shortcut_capture else {
+                        return;
+                    };
+                    let keystroke = event.keystroke.clone();
+                    root.clear_shortcut_note();
+                    if keystroke.key == "escape" && keystroke.modifiers.number_of_modifiers() == 0 {
+                        root.global_shortcut_capture = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    if keystroke.modifiers.platform && !cfg!(target_os = "macos") {
+                        reject_global(
+                            root,
+                            slot,
+                            ShortcutNote::Text("徽标键由系统占用，请换个组合键"),
+                            false,
+                        );
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    let stored = shortcuts::canonical_keystroke(&keystroke);
+                    if !shortcuts::is_global_bindable_source(&stored) {
+                        reject_global(
+                            root,
+                            slot,
+                            ShortcutNote::Text("全局快捷键需要 Ctrl / Alt / Command 修饰键"),
+                            false,
+                        );
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(conflict) =
+                        shortcuts::global_shortcut_conflict(&root.settings, slot, &stored)
+                    {
+                        reject_global(
+                            root,
+                            slot,
+                            ShortcutNote::Conflict {
+                                conflict,
+                                from_reset: false,
+                            },
+                            true,
+                        );
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
+                    shortcuts::set_global_keystroke(&mut root.settings, slot, stored);
+                    root.global_shortcut_capture = None;
+                    root.shortcuts_dirty.store(true, Ordering::Release);
+                    let status = root.localized("全局快捷键已更新", &[]);
+                    root.set_status_text(status.clone());
+                    root.push_message_once(
+                        crate::ui::message::MessageKind::Success,
+                        status,
+                        Some(crate::ui::message::DEFAULT_DURATION),
+                        "global-shortcut-updated",
+                    );
+                    root.save_settings();
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .flex()
+                .flex_col()
+                .rounded(px(theme::radius::CARD))
+                .bg(theme::surface_elevated())
+                .border_1()
+                .border_color(if capturing {
+                    theme::accent()
+                } else {
+                    theme::border()
+                })
+                .when(!enabled, |this| this.opacity(0.6))
                 .children(rows),
         )
         .into_any_element()

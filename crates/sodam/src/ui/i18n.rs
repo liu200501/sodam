@@ -571,6 +571,45 @@ impl Language {
             "列表循环" => "Loop queue",
             "单曲循环" => "Repeat one",
             "随机播放" => "Shuffle",
+            "播放模式" => "Play mode",
+            "播放条按钮与快捷键会同步切换当前模式" => {
+                "The player bar button and shortcut keep the current mode in sync"
+            }
+            "推荐流与听歌模式固定为列表循环" => {
+                "Recommendation feed and listening modes are fixed to loop queue"
+            }
+            "切换播放模式" => "Cycle play mode",
+            "应用内快捷键" => "In-app shortcuts",
+            "全局快捷键" => "Global shortcuts",
+            "开启后，应用在后台时也能响应下面的按键" => {
+                "When enabled, these keys also work while the app is in the background"
+            }
+            "已开启，但还没录制全局快捷键" => {
+                "Enabled, but no global shortcut has been recorded yet"
+            }
+            "全局快捷键已生效" => "Global shortcuts are active",
+            "部分全局快捷键注册失败，可能已被其他程序占用" => {
+                "Some global shortcuts failed to register; another program may already use them"
+            }
+            "全局快捷键注册失败，可能已被其他程序占用" => {
+                "Global shortcuts failed to register; another program may already use them"
+            }
+            "当前桌面环境不支持全局快捷键；应用内快捷键与系统媒体键仍可用" => {
+                "This desktop does not support global shortcuts; in-app shortcuts and media keys still work"
+            }
+            "这一行的按键无法用于全局快捷键，未生效" => {
+                "This key can't be used as a global shortcut and is inactive"
+            }
+            "未设置" => "Not set",
+            "录制" => "Record",
+            "清除" => "Clear",
+            "全局快捷键已清除" => "Global shortcut cleared",
+            "已开启全局快捷键" => "Global shortcuts enabled",
+            "已关闭全局快捷键" => "Global shortcuts disabled",
+            "全局快捷键需要 Ctrl / Alt / Command 修饰键" => {
+                "Global shortcuts need a Ctrl / Alt / Command modifier"
+            }
+            "全局快捷键已更新" => "Global shortcut updated",
             "正在读取歌单「{}」…" => "Loading playlist “{}”…",
             "搜索歌单共 {} 首" => "Search playlist: {} tracks",
             "下一首将播放：{}" => "Play next: {}",

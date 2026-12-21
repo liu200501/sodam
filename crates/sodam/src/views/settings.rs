@@ -534,6 +534,99 @@ fn close_behavior_section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
+/// 设置页 → 播放模式：列表循环 / 单曲循环 / 随机播放。
+///
+/// 与播放条按钮、快捷键共用 `Root::set_play_mode`，状态只在 `Queue::mode` 一处。
+fn play_mode_section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    use sodam_core::queue::PlayMode;
+
+    let current = root.queue.mode;
+    let rows: Vec<AnyElement> = [PlayMode::ListLoop, PlayMode::RepeatOne, PlayMode::Shuffle]
+        .into_iter()
+        .map(|mode| {
+            let chosen = current == mode;
+            div()
+                .id(format!("play-mode-set-{}", mode.icon()))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(theme::space::LG))
+                .px(px(theme::space::MD))
+                .py(px(theme::space::SM))
+                .rounded(px(theme::radius::ROW))
+                .cursor_pointer()
+                .when(chosen, |this| this.bg(theme::surface_selected()))
+                .hover(|style| style.bg(theme::surface_hover()))
+                .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+                    root.set_play_mode(mode, cx);
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(theme::space::SM))
+                        .child(
+                            svg()
+                                .path(icons::path(mode.icon()))
+                                .size(px(theme::ICON))
+                                .text_color(if chosen {
+                                    theme::accent()
+                                } else {
+                                    theme::text_muted()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::Text::Body.size())
+                                .text_color(if chosen {
+                                    theme::text()
+                                } else {
+                                    theme::text_muted()
+                                })
+                                .child(root.tr(mode.label())),
+                        ),
+                )
+                .when(chosen, |this| {
+                    this.child(
+                        svg()
+                            .path(icons::path("check"))
+                            .size(px(theme::ICON))
+                            .text_color(theme::accent()),
+                    )
+                })
+                .into_any_element()
+        })
+        .collect();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::space::XS))
+        .child(
+            div()
+                .text_size(theme::Text::Large.size())
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child(root.tr("播放模式")),
+        )
+        .child(
+            div()
+                .text_size(theme::Text::Small.size())
+                .text_color(theme::text_muted())
+                .child(root.tr("播放条按钮与快捷键会同步切换当前模式")),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::space::XS))
+                .children(rows),
+        )
+        .into_any_element()
+}
+
 fn search_history_section(root: &Root, cx: &mut Context<Root>) -> AnyElement {
     let enabled = root.settings.search_history_is_enabled();
     let count = root.settings.search_history.len();
@@ -1191,7 +1284,9 @@ pub(crate) fn settings_view(
                 .text_color(theme::text_faint())
                 .child(root.tr("没有可用档位时自动回退可用档位")),
         )
+        .child(play_mode_section(root, cx))
         .child(super::shortcut_card::section(root, cx))
+        .child(super::shortcut_card::global_section(root, cx))
         .child({
             // 缓存：显示占用大小 + 一键清理（统计读后台快照，不在渲染路径扫盘）
             let usage = root.cache_summary;

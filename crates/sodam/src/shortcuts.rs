@@ -21,6 +21,7 @@ actions!(
         SongNext,
         VolumeUp,
         VolumeDown,
+        CyclePlayMode,
         DismissModal
     ]
 );
@@ -66,16 +67,18 @@ pub enum Slot {
     Next,
     VolumeUp,
     VolumeDown,
+    PlayMode,
 }
 
 impl Slot {
-    /// 五个槽位的固定顺序：设置页行序、冲突遍历都跟它走。
-    pub(crate) const ALL: [Self; 5] = [
+    /// 六个槽位的固定顺序：设置页行序、冲突遍历都跟它走。
+    pub(crate) const ALL: [Self; 6] = [
         Self::Toggle,
         Self::Previous,
         Self::Next,
         Self::VolumeUp,
         Self::VolumeDown,
+        Self::PlayMode,
     ];
 
     /// 行元素 id 的后缀：gpui 的 `Div::id` 只看传入值，必须每个槽位各不相同。
@@ -86,6 +89,7 @@ impl Slot {
             Self::Next => "next",
             Self::VolumeUp => "volume-up",
             Self::VolumeDown => "volume-down",
+            Self::PlayMode => "play-mode",
         }
     }
 }
@@ -109,6 +113,7 @@ pub fn keystroke_of(settings: &Settings, slot: Slot) -> &str {
         Slot::Next => settings.shortcut_next(),
         Slot::VolumeUp => settings.shortcut_volume_up(),
         Slot::VolumeDown => settings.shortcut_volume_down(),
+        Slot::PlayMode => settings.shortcut_play_mode(),
     }
 }
 
@@ -120,6 +125,7 @@ pub fn configured_of(settings: &Settings, slot: Slot) -> &str {
         Slot::Next => &settings.shortcut_next,
         Slot::VolumeUp => &settings.shortcut_volume_up,
         Slot::VolumeDown => &settings.shortcut_volume_down,
+        Slot::PlayMode => &settings.shortcut_play_mode,
     }
 }
 
@@ -135,12 +141,82 @@ pub fn set_keystroke(settings: &mut Settings, slot: Slot, keystroke: String) {
         Slot::Next => settings.shortcut_next = keystroke,
         Slot::VolumeUp => settings.shortcut_volume_up = keystroke,
         Slot::VolumeDown => settings.shortcut_volume_down = keystroke,
+        Slot::PlayMode => settings.shortcut_play_mode = keystroke,
     }
 }
 
 /// 该动作是否被用户改过（改过才显示「恢复默认」）。
 pub fn is_customized(settings: &Settings, slot: Slot) -> bool {
     !configured_of(settings, slot).trim().is_empty()
+}
+
+/// 系统级全局快捷键的配置字段（空串 = 未绑定）。
+pub fn global_configured_of(settings: &Settings, slot: Slot) -> &str {
+    match slot {
+        Slot::Toggle => &settings.global_shortcut_toggle,
+        Slot::Previous => &settings.global_shortcut_previous,
+        Slot::Next => &settings.global_shortcut_next,
+        Slot::VolumeUp => &settings.global_shortcut_volume_up,
+        Slot::VolumeDown => &settings.global_shortcut_volume_down,
+        Slot::PlayMode => &settings.global_shortcut_play_mode,
+    }
+}
+
+/// 全局快捷键的生效串（去掉首尾空白；空 = 未设置）。
+pub fn global_keystroke_of(settings: &Settings, slot: Slot) -> &str {
+    global_configured_of(settings, slot).trim()
+}
+
+/// 把按键写进全局快捷键字段。
+pub fn set_global_keystroke(settings: &mut Settings, slot: Slot, keystroke: String) {
+    let keystroke = keystroke.trim().to_string();
+    match slot {
+        Slot::Toggle => settings.global_shortcut_toggle = keystroke,
+        Slot::Previous => settings.global_shortcut_previous = keystroke,
+        Slot::Next => settings.global_shortcut_next = keystroke,
+        Slot::VolumeUp => settings.global_shortcut_volume_up = keystroke,
+        Slot::VolumeDown => settings.global_shortcut_volume_down = keystroke,
+        Slot::PlayMode => settings.global_shortcut_play_mode = keystroke,
+    }
+}
+
+/// 全局快捷键候选串能否交给系统注册（需含 Ctrl/Alt/Command 等非 Shift 修饰键）。
+pub fn is_global_bindable_source(source: &str) -> bool {
+    crate::global_shortcuts::parse_hotkey(source).is_some()
+}
+
+fn same_keystroke(a: &str, b: &str) -> bool {
+    let normalize = |source: &str| {
+        Keystroke::parse(source.trim())
+            .ok()
+            .map(|keystroke| canonical_keystroke(&keystroke).to_ascii_lowercase())
+    };
+    match (normalize(a), normalize(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.trim().eq_ignore_ascii_case(b.trim()),
+    }
+}
+
+/// 全局快捷键候选冲突：系统保留键、靠前的全局槽位、或应用内已有键位。
+pub fn global_shortcut_conflict(
+    settings: &Settings,
+    slot: Slot,
+    candidate: &str,
+) -> Option<ShortcutConflict> {
+    if let Some(conflict) = reserved_conflict(candidate) {
+        return Some(conflict);
+    }
+    if let Some(other) = Slot::ALL
+        .into_iter()
+        .take_while(|other| *other != slot)
+        .find(|other| same_keystroke(global_keystroke_of(settings, *other), candidate))
+    {
+        return Some(ShortcutConflict::Playback(other));
+    }
+    Slot::ALL
+        .into_iter()
+        .find(|other| same_keystroke(keystroke_of(settings, *other), candidate))
+        .map(ShortcutConflict::Playback)
 }
 
 /// 把录制到的按键转成规范存储串（全小写、修饰键顺序固定，能被 `Keystroke::parse` 吃回去）。
@@ -258,6 +334,12 @@ pub fn install(cx: &mut App, settings: &Settings, root: Entity<Root>) {
             root.update(cx, |root, cx| root.adjust_volume(-VOLUME_STEP, cx))
         }
     });
+    cx.on_action({
+        let root = root.clone();
+        move |_: &CyclePlayMode, cx: &mut App| {
+            root.update(cx, |root, cx| root.cycle_play_mode(cx));
+        }
+    });
     // 弹窗开着时 Esc/Enter 落到这里：收起当前这个模态，别让它把按键漏给底下的界面。
     cx.on_action({
         let root = root.clone();
@@ -310,6 +392,7 @@ fn bindings(settings: &Settings) -> Vec<KeyBinding> {
             Slot::Next => push_binding(&mut bindings, source, SongNext),
             Slot::VolumeUp => push_binding(&mut bindings, source, VolumeUp),
             Slot::VolumeDown => push_binding(&mut bindings, source, VolumeDown),
+            Slot::PlayMode => push_binding(&mut bindings, source, CyclePlayMode),
         }
     }
     bindings
@@ -456,8 +539,8 @@ mod tests {
         };
         assert_eq!(
             bindings(&settings).len(),
-            4,
-            "坏掉的上一首被跳过，其余四个动作仍在"
+            Slot::ALL.len() - 1,
+            "坏掉的上一首被跳过，其余动作仍在"
         );
     }
 
@@ -474,8 +557,8 @@ mod tests {
         };
         assert_eq!(
             bindings(&mixed).len(),
-            1,
-            "只绑了撞不上车的那个（播放/暂停）"
+            2,
+            "只绑了撞不上车的（播放/暂停与切换播放模式）"
         );
         assert_eq!(
             slot_state(&mixed, Slot::VolumeUp),
@@ -724,6 +807,7 @@ mod tests {
                 Slot::Next => action.partial_eq(&SongNext),
                 Slot::VolumeUp => action.partial_eq(&VolumeUp),
                 Slot::VolumeDown => action.partial_eq(&VolumeDown),
+                Slot::PlayMode => action.partial_eq(&CyclePlayMode),
             };
             assert!(matches_action, "{slot:?} 绑错动作了");
         }
@@ -816,5 +900,36 @@ mod tests {
         // 修饰键匹配是精确的：加一个 Shift 就没人占用，照常可绑。
         let shifted = format!("shift-{reserved}");
         assert_eq!(shortcut_conflict(&settings, Slot::Toggle, &shifted), None);
+    }
+
+    #[test]
+    fn global_shortcuts_require_modifier_and_detect_conflicts() {
+        assert!(!is_global_bindable_source("space"));
+        assert!(!is_global_bindable_source("shift-a"));
+        assert!(is_global_bindable_source("ctrl-alt-space"));
+
+        let mut settings = Settings::default();
+        // 与应用内默认 Space 撞车。
+        assert_eq!(
+            global_shortcut_conflict(&settings, Slot::PlayMode, "space"),
+            Some(ShortcutConflict::Playback(Slot::Toggle))
+        );
+        // 与应用内「切换播放模式」默认 Alt+M 撞车。
+        assert_eq!(
+            global_shortcut_conflict(&settings, Slot::Toggle, "alt-m"),
+            Some(ShortcutConflict::Playback(Slot::PlayMode))
+        );
+
+        set_global_keystroke(&mut settings, Slot::Previous, "ctrl-alt-k".into());
+        assert_eq!(
+            global_shortcut_conflict(&settings, Slot::Next, "ctrl-alt-k"),
+            Some(ShortcutConflict::Playback(Slot::Previous))
+        );
+        // 靠前的槽位拿靠后的键不冲突（靠后的让路）。
+        set_global_keystroke(&mut settings, Slot::Next, "ctrl-alt-j".into());
+        assert_eq!(
+            global_shortcut_conflict(&settings, Slot::Previous, "ctrl-alt-j"),
+            None
+        );
     }
 }

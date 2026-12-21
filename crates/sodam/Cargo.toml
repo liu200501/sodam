@@ -28,6 +28,8 @@ unicode-segmentation = "1.13.3"
 futures-channel.workspace = true
 # 组合两路 future：定时器/唤醒通道取先到的（app.rs），zip 并行等待（media/mpris.rs）。
 futures-lite.workspace = true
+# 系统级全局快捷键（应用失焦时也能控制播放）：Windows RegisterHotKey / macOS Carbon / Linux X11。
+global-hotkey = "0.11"
 
 # StatusNotifier 托盘是 Linux 桌面协议，macOS 上没有 D-Bus session bus。
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1540,6 +1540,19 @@ impl Root {
                 cx.notify();
             }
         }));
+        // 系统外观变化（例如 macOS/Windows 深色模式自动切换）：跟随系统时即时换主题，
+        // 不能等下一次 render——窗口没重新绘制时永远等不到。
+        self.appearance_sub = Some(cx.observe_window_appearance(window, |root, window, cx| {
+            if !root.theme_follows_system {
+                return;
+            }
+            let next = theme::theme_from_appearance(window.appearance());
+            if root.theme != next {
+                root.theme = next;
+                theme::set_theme(next);
+                cx.notify();
+            }
+        }));
     }
 
     /// 失焦那一刻才收尾滑条拖动；窗口仍激活就什么都不做。抽出来便于单测。
@@ -2437,9 +2450,12 @@ impl Root {
             Some(theme) => {
                 self.theme = theme;
                 self.theme_follows_system = false;
+                cx.set_window_appearance(Some(theme::appearance_for(theme)));
             }
             None => {
                 self.theme_follows_system = true;
+                // 先清掉固定主题的覆盖，再读系统外观，否则读到的还是旧主题。
+                cx.set_window_appearance(None);
                 self.theme = theme::theme_from_appearance(cx.window_appearance());
             }
         }
@@ -4988,6 +5004,7 @@ impl Root {
         // 离开设置页时录制态不会自己结束：卡片不在树上时收不到键，但回到设置页那一行
         // 还显示着「按下新的组合键…」，用户随手按一个键就被写进配置。
         self.shortcut_capture = None;
+        self.global_shortcut_capture = None;
         self.clear_shortcut_note();
         if !self.settings.cookie.trim().is_empty() {
             match self.nav {
@@ -6094,19 +6111,32 @@ impl Root {
         }
     }
 
-    /// 切到下一个播放模式：列表循环 → 单曲循环 → 随机播放（对齐官方轮换顺序）。
-    pub fn cycle_play_mode(&mut self, cx: &mut Context<Self>) {
-        self.queue.mode = self.queue.mode.next();
+    /// 设置播放模式：列表循环 / 单曲循环 / 随机播放。
+    ///
+    /// 播放条按钮、设置页与快捷键共用这一个入口，写配置并重算随机轮次。
+    pub fn set_play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
+        if self.queue_origin.is_feed_like() {
+            self.set_status_text(self.tr("推荐流与听歌模式固定为列表循环"));
+            cx.notify();
+            return;
+        }
+        self.queue.mode = mode;
         // 换模式后重算随机顺序，避免沿用上一个模式留下的待播队列。
         self.queue.reset_shuffle_round();
         // 切到随机时立刻按当前歌单生成一整轮，否则面板要等下一次切歌才有内容，
         // 看起来像是「只有当前这首在随机」。
         self.queue.prepare_shuffle_round();
-        self.settings.play_mode = self.queue.mode;
-        let label = self.tr(self.queue.mode.label());
+        self.settings.play_mode = mode;
+        let label = self.tr(mode.label());
         self.set_status("播放模式：{}", &[label.to_string()]);
         self.save_settings();
         cx.notify();
+    }
+
+    /// 切到下一个播放模式：列表循环 → 单曲循环 → 随机播放（对齐官方轮换顺序）。
+    pub fn cycle_play_mode(&mut self, cx: &mut Context<Self>) {
+        let next = self.queue.mode.next();
+        self.set_play_mode(next, cx);
     }
 
     /// 用户点了下一首（按钮 / 快捷键 / 媒体键）：算主动播放，自动路径见 [`Self::advance_next`]。
@@ -6230,10 +6260,13 @@ impl Root {
             incoming.login_device_id = old.login_device_id.clone();
             incoming.login_install_id = old.login_install_id.clone();
         }
-        let shortcuts_changed = crate::shortcuts::Slot::ALL.iter().any(|slot| {
-            crate::shortcuts::configured_of(&old, *slot)
-                != crate::shortcuts::configured_of(&incoming, *slot)
-        });
+        let shortcuts_changed = old.global_shortcuts_enabled != incoming.global_shortcuts_enabled
+            || crate::shortcuts::Slot::ALL.iter().any(|slot| {
+                crate::shortcuts::configured_of(&old, *slot)
+                    != crate::shortcuts::configured_of(&incoming, *slot)
+                    || crate::shortcuts::global_configured_of(&old, *slot)
+                        != crate::shortcuts::global_configured_of(&incoming, *slot)
+            });
         // 另算一份「音质变没变」不算第二张分类表：它只决定要不要按新意图重新预取，
         // 要不要重建会话由下面的 `session_inputs_differ` 统一判。
         let quality_changed =

@@ -219,6 +219,18 @@ pub struct Settings {
     pub shortcut_volume_up: String,
     /// 音量减。
     pub shortcut_volume_down: String,
+    /// 切换播放模式（列表循环 / 单曲循环 / 随机播放）。
+    pub shortcut_play_mode: String,
+    /// 是否启用系统级全局快捷键：应用失去焦点时也能控制播放。
+    #[serde(default)]
+    pub global_shortcuts_enabled: bool,
+    /// 全局快捷键（系统级）。空串 = 未绑定；与上面的应用内快捷键分开存储。
+    pub global_shortcut_toggle: String,
+    pub global_shortcut_previous: String,
+    pub global_shortcut_next: String,
+    pub global_shortcut_volume_up: String,
+    pub global_shortcut_volume_down: String,
+    pub global_shortcut_play_mode: String,
     /// 详细日志：打开后把六个话题都提到 DEBUG，即时生效、重启保持。
     ///
     /// 与环境变量是并集关系——两边都只能「记更多」，不存在谁覆盖谁。
@@ -345,6 +357,8 @@ pub const DEFAULT_SHORTCUT_VOLUME_UP: &str = "ctrl-up";
 pub const DEFAULT_SHORTCUT_VOLUME_DOWN: &str = "cmd-down";
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_SHORTCUT_VOLUME_DOWN: &str = "ctrl-down";
+/// 切换播放模式：`Alt+M`，与上面五个默认键不冲突。
+pub const DEFAULT_SHORTCUT_PLAY_MODE: &str = "alt-m";
 
 /// 配置为空（或只有空白）时回退到内置默认值。
 fn effective_shortcut<'a>(value: &'a str, default: &'a str) -> &'a str {
@@ -661,6 +675,13 @@ fn sanitize_config_value(value: &mut serde_json::Value) -> Vec<String> {
         "shortcut_next",
         "shortcut_volume_up",
         "shortcut_volume_down",
+        "shortcut_play_mode",
+        "global_shortcut_toggle",
+        "global_shortcut_previous",
+        "global_shortcut_next",
+        "global_shortcut_volume_up",
+        "global_shortcut_volume_down",
+        "global_shortcut_play_mode",
         "play_mode",
         "quality_source",
         // 环境变量 token 绑定的服务地址（PR #348 四审）：不是凭据，但类型
@@ -681,6 +702,7 @@ fn sanitize_config_value(value: &mut serde_json::Value) -> Vec<String> {
     for key in [
         "search_history_enabled",
         "detailed_logs",
+        "global_shortcuts_enabled",
         "signer_env_selected",
         "signer_env_destination_unknown",
     ] {
@@ -1004,6 +1026,14 @@ impl Default for Settings {
             shortcut_next: String::new(),
             shortcut_volume_up: String::new(),
             shortcut_volume_down: String::new(),
+            shortcut_play_mode: String::new(),
+            global_shortcuts_enabled: false,
+            global_shortcut_toggle: String::new(),
+            global_shortcut_previous: String::new(),
+            global_shortcut_next: String::new(),
+            global_shortcut_volume_up: String::new(),
+            global_shortcut_volume_down: String::new(),
+            global_shortcut_play_mode: String::new(),
             detailed_logs: false,
         }
     }
@@ -1270,6 +1300,13 @@ impl Settings {
             &mut self.shortcut_next,
             &mut self.shortcut_volume_up,
             &mut self.shortcut_volume_down,
+            &mut self.shortcut_play_mode,
+            &mut self.global_shortcut_toggle,
+            &mut self.global_shortcut_previous,
+            &mut self.global_shortcut_next,
+            &mut self.global_shortcut_volume_up,
+            &mut self.global_shortcut_volume_down,
+            &mut self.global_shortcut_play_mode,
         ] {
             if let Some(normalized) = normalize_legacy_keystroke(field) {
                 *field = normalized;
@@ -2148,6 +2185,36 @@ impl Settings {
         effective_shortcut(&self.shortcut_volume_down, DEFAULT_SHORTCUT_VOLUME_DOWN)
     }
 
+    /// 生效的切换播放模式快捷键。
+    pub fn shortcut_play_mode(&self) -> &str {
+        effective_shortcut(&self.shortcut_play_mode, DEFAULT_SHORTCUT_PLAY_MODE)
+    }
+
+    /// 全局快捷键（空串 = 未绑定，不设默认值，避免启动时抢占系统按键）。
+    pub fn global_shortcut_toggle(&self) -> &str {
+        self.global_shortcut_toggle.trim()
+    }
+
+    pub fn global_shortcut_previous(&self) -> &str {
+        self.global_shortcut_previous.trim()
+    }
+
+    pub fn global_shortcut_next(&self) -> &str {
+        self.global_shortcut_next.trim()
+    }
+
+    pub fn global_shortcut_volume_up(&self) -> &str {
+        self.global_shortcut_volume_up.trim()
+    }
+
+    pub fn global_shortcut_volume_down(&self) -> &str {
+        self.global_shortcut_volume_down.trim()
+    }
+
+    pub fn global_shortcut_play_mode(&self) -> &str {
+        self.global_shortcut_play_mode.trim()
+    }
+
     /// 用环境变量补全空字段（`SODA_COOKIE` / `QISHUI_SIGNER_URL` / `QISHUI_SIGNER_TOKEN`…），
     /// 便于先用 shell 跑起来，再逐步落到配置文件。
     ///
@@ -2271,6 +2338,14 @@ impl Settings {
             shortcut_next: _,
             shortcut_volume_up: _,
             shortcut_volume_down: _,
+            shortcut_play_mode: _,
+            global_shortcuts_enabled: _,
+            global_shortcut_toggle: _,
+            global_shortcut_previous: _,
+            global_shortcut_next: _,
+            global_shortcut_volume_up: _,
+            global_shortcut_volume_down: _,
+            global_shortcut_play_mode: _,
             detailed_logs: _,
         } = self;
         SessionInputs {
@@ -3845,6 +3920,9 @@ mod tests {
             settings.shortcut_volume_down(),
             DEFAULT_SHORTCUT_VOLUME_DOWN
         );
+        assert_eq!(settings.shortcut_play_mode(), DEFAULT_SHORTCUT_PLAY_MODE);
+        assert!(settings.global_shortcut_toggle().is_empty());
+        assert!(settings.global_shortcut_play_mode().is_empty());
 
         let custom = Settings {
             shortcut_toggle: "alt-k".into(),
@@ -3854,12 +3932,23 @@ mod tests {
         };
         assert_eq!(custom.shortcut_toggle(), "alt-k");
         assert_eq!(custom.shortcut_previous(), DEFAULT_SHORTCUT_PREVIOUS);
+        let global = Settings {
+            shortcut_play_mode: "ctrl-alt-p".into(),
+            global_shortcuts_enabled: true,
+            global_shortcut_toggle: " ctrl-alt-space ".into(),
+            ..Default::default()
+        };
+        assert_eq!(global.shortcut_play_mode(), "ctrl-alt-p");
+        assert!(global.global_shortcuts_enabled);
+        assert_eq!(global.global_shortcut_toggle(), "ctrl-alt-space");
 
         // 老配置文件里没有这几个字段
         let parsed: Settings = serde_json::from_str(r#"{"cookie":"x"}"#).expect("老配置应能解析");
         assert_eq!(parsed.shortcut_next(), DEFAULT_SHORTCUT_NEXT);
         assert_eq!(parsed.shortcut_volume_up(), DEFAULT_SHORTCUT_VOLUME_UP);
         assert_eq!(parsed.shortcut_volume_down(), DEFAULT_SHORTCUT_VOLUME_DOWN);
+        assert_eq!(parsed.shortcut_play_mode(), DEFAULT_SHORTCUT_PLAY_MODE);
+        assert!(!parsed.global_shortcuts_enabled);
         assert!(parsed.shortcut_toggle.is_empty());
     }
 
@@ -4551,6 +4640,14 @@ mod tests {
             shortcut_next,
             shortcut_volume_up,
             shortcut_volume_down,
+            shortcut_play_mode,
+            global_shortcuts_enabled,
+            global_shortcut_toggle,
+            global_shortcut_previous,
+            global_shortcut_next,
+            global_shortcut_volume_up,
+            global_shortcut_volume_down,
+            global_shortcut_play_mode,
             detailed_logs,
             // 签名服务列表/下标/环境变量资格都不算会话输入（会话只持激活那一对）。
             signers: _,
@@ -4638,6 +4735,30 @@ mod tests {
             }),
             changed("shortcut_volume_down", |s| {
                 s.shortcut_volume_down = format!("{shortcut_volume_down}down")
+            }),
+            changed("shortcut_play_mode", |s| {
+                s.shortcut_play_mode = format!("{shortcut_play_mode}m")
+            }),
+            changed("global_shortcuts_enabled", |s| {
+                s.global_shortcuts_enabled = !*global_shortcuts_enabled
+            }),
+            changed("global_shortcut_toggle", |s| {
+                s.global_shortcut_toggle = format!("{global_shortcut_toggle}space")
+            }),
+            changed("global_shortcut_previous", |s| {
+                s.global_shortcut_previous = format!("{global_shortcut_previous}left")
+            }),
+            changed("global_shortcut_next", |s| {
+                s.global_shortcut_next = format!("{global_shortcut_next}right")
+            }),
+            changed("global_shortcut_volume_up", |s| {
+                s.global_shortcut_volume_up = format!("{global_shortcut_volume_up}up")
+            }),
+            changed("global_shortcut_volume_down", |s| {
+                s.global_shortcut_volume_down = format!("{global_shortcut_volume_down}down")
+            }),
+            changed("global_shortcut_play_mode", |s| {
+                s.global_shortcut_play_mode = format!("{global_shortcut_play_mode}m")
             }),
             changed("detailed_logs", |s| {
                 s.detailed_logs = !*detailed_logs;

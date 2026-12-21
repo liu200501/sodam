@@ -92,6 +92,15 @@ pub fn theme_from_appearance(appearance: gpui::WindowAppearance) -> ThemeKind {
     ThemeKind::from_appearance(appearance)
 }
 
+/// 固定主题时同步给原生窗口外观（macOS 的窗口边框/标题栏会跟着变）；
+/// 跟随系统时传 `None` 清除覆盖，让窗口继续跟系统。
+pub fn appearance_for(theme: ThemeKind) -> gpui::WindowAppearance {
+    match theme {
+        ThemeKind::Dark => gpui::WindowAppearance::Dark,
+        ThemeKind::Light => gpui::WindowAppearance::Light,
+    }
+}
+
 pub fn set_ambient_rgb(color: Option<(u8, u8, u8)>) {
     let packed = color
         .map(|(r, g, b)| 0x8000_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
@@ -621,6 +630,45 @@ mod tests {
             }
         }
         // 测试进程共用全局主题状态，结束时还原为默认深色。
+        set_theme(ThemeKind::Dark);
+    }
+
+    /// 固定主题要能正确映射到原生窗口外观；跟随系统时由调用方传 `None`。
+    #[test]
+    fn appearance_for_maps_fixed_themes() {
+        assert_eq!(
+            appearance_for(ThemeKind::Dark),
+            gpui::WindowAppearance::Dark
+        );
+        assert_eq!(
+            appearance_for(ThemeKind::Light),
+            gpui::WindowAppearance::Light
+        );
+    }
+
+    /// 两套主题的主文本对底色都要有足够对比度，切主题不能把正文变灰。
+    #[test]
+    fn primary_text_keeps_high_contrast_on_both_themes() {
+        let _guard = theme_lock().lock().unwrap_or_else(|err| err.into_inner());
+        for theme in [ThemeKind::Dark, ThemeKind::Light] {
+            set_theme(theme);
+            for (name, background) in [
+                ("bg", bg()),
+                ("surface", surface()),
+                ("surface_elevated", surface_elevated()),
+            ] {
+                let ratio = contrast_ratio(text(), background);
+                assert!(
+                    ratio >= 7.0,
+                    "{theme:?} 主题下主文本对 {name} 对比度 {ratio:.2}:1，低于 7:1"
+                );
+            }
+            let selected = contrast_ratio(text(), surface_selected());
+            assert!(
+                selected >= 4.5,
+                "{theme:?} 主题下选中行文本对比度 {selected:.2}:1，低于 AA 4.5:1"
+            );
+        }
         set_theme(ThemeKind::Dark);
     }
 }

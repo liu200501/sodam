@@ -17,6 +17,8 @@ mod loop_probe;
 mod media;
 // 播放控制快捷键（可重绑），见 shortcuts.rs。
 mod shortcuts;
+// 系统级全局快捷键，见 global_shortcuts.rs。
+mod global_shortcuts;
 // 单实例防护：第二次启动不再单开窗口——已有窗口就提到前台，窗口收进托盘
 // （已销毁）就通知它重建，见 single_instance.rs。
 mod single_instance;
@@ -178,6 +180,31 @@ fn start_tray_service(
                 });
             }
 
+            // 系统级全局快捷键：事件在独立线程进通道，这里每拍排空后分发。
+            let hotkey_actions = cx.update(global_shortcuts::drain_events);
+            if !hotkey_actions.is_empty() {
+                tray_probe.signal_app_entry();
+                cx.update(|cx| {
+                    app.update(cx, |root, cx| {
+                        for slot in hotkey_actions {
+                            tray_probe.engine_snapshot();
+                            match slot {
+                                crate::shortcuts::Slot::Toggle => root.toggle_play(cx),
+                                crate::shortcuts::Slot::Previous => root.prev_track(cx),
+                                crate::shortcuts::Slot::Next => root.next_track(cx),
+                                crate::shortcuts::Slot::VolumeUp => {
+                                    root.adjust_volume(crate::shortcuts::VOLUME_STEP, cx)
+                                }
+                                crate::shortcuts::Slot::VolumeDown => {
+                                    root.adjust_volume(-crate::shortcuts::VOLUME_STEP, cx)
+                                }
+                                crate::shortcuts::Slot::PlayMode => root.cycle_play_mode(cx),
+                            }
+                        }
+                    });
+                });
+            }
+
             if signals.shortcuts_dirty.load(Ordering::Acquire) {
                 tray_probe.signal_app_entry();
                 cx.update(|cx| {
@@ -186,6 +213,13 @@ fn start_tray_service(
                         root.settings.clone()
                     });
                     shortcuts::apply(cx, &settings);
+                    let status = global_shortcuts::apply(cx, &settings);
+                    app.update(cx, |root, cx| {
+                        if root.global_hotkey_status != status {
+                            root.global_hotkey_status = status;
+                            cx.notify();
+                        }
+                    });
                 });
             }
 
@@ -348,6 +382,11 @@ fn main() {
             // 播放快捷键：应用内三键（可在设置页重绑）。
             let settings = app.read(cx).settings.clone();
             shortcuts::install(cx, &settings, app.clone());
+            let global_status = global_shortcuts::apply(cx, &settings);
+            app.update(cx, |root, cx| {
+                root.global_hotkey_status = global_status;
+                cx.notify();
+            });
             open_main_window(cx, &app).expect("打开主窗口失败");
 
             // 自绘标题栏的关闭按钮派发这个动作：和平台关窗钩子共用一套策略。

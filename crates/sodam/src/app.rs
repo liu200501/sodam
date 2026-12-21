@@ -562,6 +562,8 @@ pub struct Root {
     pub workspace_focus: FocusHandle,
     /// 设置页里的快捷键卡片：录制新组合键时持有焦点，并让播放绑定让路。
     pub shortcut_focus: FocusHandle,
+    /// 设置页里的全局快捷键卡片焦点（与上面的应用内卡片分开）。
+    pub global_shortcut_focus: FocusHandle,
     /// 模态弹窗（关窗询问、登录二维码）的焦点。
     ///
     /// 弹窗一开就把焦点收进来：按键（Esc/Enter）落在弹窗上，全局播放快捷键也被
@@ -571,12 +573,18 @@ pub struct Root {
     pub(crate) modal_focus_pending: bool,
     /// 正在录制的动作（None = 没在录制）。
     pub shortcut_capture: Option<crate::shortcuts::Slot>,
+    /// 正在录制的全局快捷键（None = 没在录制）。
+    pub global_shortcut_capture: Option<crate::shortcuts::Slot>,
     /// 当前行的行内提示（录制被拒、恢复默认被拒）：带上槽位，只长在出问题的那一行上。
     /// 存的是「怎么算」而不是算好的句子，渲染时按当前语言拼，切语言不会留下旧句子。
     ///
     /// 清理时机：下一次按键、卡片上的按钮点击、换页。状态行几秒后自己收走，
     /// 行内提示要挂到下一次操作，所以不放进 `status_line`。
     pub shortcut_note: Option<(crate::shortcuts::Slot, ShortcutNote)>,
+    /// 全局快捷键录制被拒的行内提示。
+    pub global_shortcut_note: Option<(crate::shortcuts::Slot, ShortcutNote)>,
+    /// 系统级全局快捷键的注册状态（设置页显示）。
+    pub global_hotkey_status: crate::global_shortcuts::Status,
     /// 快捷键配置有改动，需要重新注册 keymap（由 main 的托盘循环统一应用）。
     pub shortcuts_dirty: Arc<AtomicBool>,
     /// 搜索结果与加载状态。
@@ -872,6 +880,9 @@ pub struct Root {
     /// 只用来保活订阅，不需要读；订阅一掉，失焦回调就没了。
     #[allow(dead_code)]
     pub(crate) activation_sub: Option<gpui::Subscription>,
+    /// 系统外观变化观察句柄：跟随系统时据此即时切换主题。每个新窗口打开时重挂。
+    #[allow(dead_code)]
+    pub(crate) appearance_sub: Option<gpui::Subscription>,
     /// 主动退出闸门：托盘 / ⌘Q 先等设置写队列刷完再退（#198）。
     pub(crate) quit_gate: QuitGate,
 }
@@ -954,6 +965,11 @@ impl Root {
         let theme = ThemeKind::from_key(&settings.theme)
             .unwrap_or_else(|| theme::theme_from_appearance(cx.window_appearance()));
         theme::set_theme(theme);
+        cx.set_window_appearance(if theme_follows_system {
+            None
+        } else {
+            Some(theme::appearance_for(theme))
+        });
         let (language, language_follows_system) = match Language::from_key(&settings.language) {
             Some(Language::System) | None => (Language::system_locale(), true),
             Some(language) => (language, false),
@@ -1097,10 +1113,14 @@ impl Root {
             search_focus_pending: false,
             workspace_focus: cx.focus_handle(),
             shortcut_focus: cx.focus_handle(),
+            global_shortcut_focus: cx.focus_handle(),
             modal_focus: cx.focus_handle(),
             modal_focus_pending: false,
             shortcut_capture: None,
+            global_shortcut_capture: None,
             shortcut_note: None,
+            global_shortcut_note: None,
+            global_hotkey_status: crate::global_shortcuts::Status::Disabled,
             shortcuts_dirty: Arc::new(AtomicBool::new(false)),
             results: Arc::new(Vec::new()),
             search_results: SearchResults::default(),
@@ -1230,6 +1250,7 @@ impl Root {
             volume_drag: sodam_core::drag_session::DragSession::default(),
             progress_drag: sodam_core::drag_session::DragSession::default(),
             activation_sub: None,
+            appearance_sub: None,
             settings_writer,
             quit_gate: QuitGate::new(QUIT_PERSIST_TIMEOUT),
         };
@@ -2369,6 +2390,7 @@ impl Root {
     /// 清掉设置页当前行的行内提示（按键、按钮、换页都走这里）。
     pub(crate) fn clear_shortcut_note(&mut self) {
         self.shortcut_note = None;
+        self.global_shortcut_note = None;
     }
 
     pub fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
