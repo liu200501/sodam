@@ -755,11 +755,10 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                     )),
                 )
                 .child(volume_slider(root, cx))
-                .when(!root.queue_origin.is_feed_like(), |bar| {
+                .when(root.queue_origin.supports_play_mode(), |bar| {
                     bar.child(
                         // 播放模式：列表循环 / 单曲循环 / 随机播放，点击轮换。
-                        // 推荐流与听歌模式不显示——那边的歌由服务端持续追加，
-                        // 播放模式没有意义。
+                        // 听歌模式与电台不显示——那边的歌由服务端持续追加。
                         icon_button("play-mode", mode_icon, theme::ICON, theme::text_muted())
                             .on_click(cx.listener(|root, _event: &ClickEvent, _window, cx| {
                                 root.cycle_play_mode(cx);

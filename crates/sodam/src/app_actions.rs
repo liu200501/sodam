@@ -2686,9 +2686,11 @@ impl Root {
         self.playback_error = None;
         self.new_playback_round();
         self.queue_origin = origin;
-        // 推荐流固定列表循环：模式按钮在那边不显示，不能沿用歌单里的单曲循环。
-        self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
-        self.queue.reset_shuffle_round();
+        // 听歌模式/电台固定列表循环；推荐页保留用户选择的播放模式（支持循环播放）。
+        if !origin.supports_play_mode() {
+            self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
+            self.queue.reset_shuffle_round();
+        }
         self.recommendation = Some(source);
         self.sync_queue_cache();
         let covers: Vec<String> = self
@@ -3368,9 +3370,9 @@ impl Root {
         label: &str,
         cx: &mut Context<Self>,
     ) -> u64 {
-        // 推荐流没有播放模式（按钮也不显示），统一按列表循环推进，
-        // 避免上一张歌单留下的单曲循环让流停在同一首。
-        if origin.is_feed_like() {
+        // 听歌模式/电台没有播放模式（按钮也不显示），统一按列表循环推进；
+        // 推荐页保留用户选好的模式，支持循环播放。
+        if !origin.supports_play_mode() {
             self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
             self.queue.reset_shuffle_round();
         }
@@ -6115,8 +6117,8 @@ impl Root {
     ///
     /// 播放条按钮、设置页与快捷键共用这一个入口，写配置并重算随机轮次。
     pub fn set_play_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
-        if self.queue_origin.is_feed_like() {
-            self.set_status_text(self.tr("推荐流与听歌模式固定为列表循环"));
+        if !self.queue_origin.supports_play_mode() {
+            self.set_status_text(self.tr("听歌模式与电台固定为列表循环"));
             cx.notify();
             return;
         }

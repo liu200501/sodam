@@ -575,8 +575,8 @@ impl Language {
             "播放条按钮与快捷键会同步切换当前模式" => {
                 "The player bar button and shortcut keep the current mode in sync"
             }
-            "推荐流与听歌模式固定为列表循环" => {
-                "Recommendation feed and listening modes are fixed to loop queue"
+            "听歌模式与电台固定为列表循环" => {
+                "Listening modes and radio are fixed to loop queue"
             }
             "切换播放模式" => "Cycle play mode",
             "应用内快捷键" => "In-app shortcuts",

@@ -359,6 +359,14 @@ impl QueueOrigin {
             QueueOrigin::Feed | QueueOrigin::FeedMode(_) | QueueOrigin::Radio(_)
         )
     }
+
+    /// 是否允许切换播放模式（列表循环 / 单曲循环 / 随机播放）。
+    ///
+    /// 推荐页（`Feed`）也要能循环播放；听歌模式和电台由服务端持续追加，
+    /// 仍固定列表循环、不显示模式按钮。
+    pub fn supports_play_mode(&self) -> bool {
+        !matches!(self, QueueOrigin::FeedMode(_) | QueueOrigin::Radio(_))
+    }
 }
 
 /// 歌曲右键菜单状态：目标曲目与弹出位置。
