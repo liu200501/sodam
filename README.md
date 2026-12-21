@@ -478,68 +478,30 @@ open -a SodaM
 后续升级时，从 [Releases](https://github.com/sodahub-org/sodam/releases/latest) 下载新版本，
 重复步骤 2 覆盖到 `/Applications` 即可（配置和缓存都在程序所在目录，不会丢失）。
 
-## Windows 下载安装（x64）
+## Windows 下载使用（x64 便携版）
 
-Windows 版已在 Windows 10/11 x64 真机实测，GitHub Release 提供 Inno Setup 安装包
-（按用户安装，无需管理员权限），当前版本为
-[`v0.4.3`](https://github.com/sodahub-org/sodam/releases/tag/v0.4.3)。
-
-### 方式一：winget（推荐）
-
-Windows 10/11 自带的 winget 会从官方包仓库安装同一个 Inno Setup 安装包：
+Windows 版已在 Windows 10/11 x64 真机实测，GitHub Release 提供**便携版 zip**：
+解压到任意目录（建议非 C 盘）后直接运行 `sodam.exe`。配置保存在
+`<程序目录>/config.json`，日志在 `logs/`，缓存在 `cache/`，不写系统盘用户目录。
 
 ```powershell
-winget install --id sodahub-org.SodaM -e
-winget upgrade --id sodahub-org.SodaM -e
-```
-
-- 包名是 `sodahub-org.SodaM`，收录在官方的
-  [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)（社区提交、微软审核合并）。
-- `winget show --id sodahub-org.SodaM -e` 可以核对版本、安装器类型与发行信息。
-- 新版本通常由官方 `wingetbot` 自动跟进；如果它还没跟上最新 Release，用下面的方式二直接装最新版。
-
-### 方式二：下载安装包
-
-#### 1. 下载并校验
-
-```powershell
-mkdir C:\sodam-install; cd C:\sodam-install
+mkdir D:\SodaM; cd D:\SodaM
 
 $version = "0.4.3"
 $base = "https://github.com/sodahub-org/sodam/releases/download/v$version"
+$name = "sodam-$version-windows-x64-portable.zip"
 
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
-Invoke-WebRequest "$base/sodam-$version-windows-x64-setup.exe" -OutFile "sodam-$version-windows-x64-setup.exe"
+Invoke-WebRequest "$base/$name" -OutFile $name
 
-$expected = (Select-String -Path SHA256SUMS -Pattern "sodam-$version-windows-x64-setup\.exe$").Line.Split(' ')[0]
-$actual = (Get-FileHash "sodam-$version-windows-x64-setup.exe" -Algorithm SHA256).Hash.ToLower()
+$expected = (Select-String -Path SHA256SUMS -Pattern $name).Line.Split(' ')[0]
+$actual = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
 if ($expected -ne $actual) { throw "SHA256 mismatch!" } else { "SHA256 OK" }
+Expand-Archive $name -DestinationPath .
 ```
 
-输出 `SHA256 OK` 即校验通过。
-
-#### 2. 安装
-
-双击运行安装包，按向导完成安装：
-
-- 默认安装目录 `%LOCALAPPDATA%\Programs\SodaM`
-- 自动创建开始菜单快捷方式，可选创建桌面快捷方式
-
-#### 3. 首次启动（SmartScreen 提示）
-
-当前发行包未经代码签名，首次运行可能弹出
-**「Windows 已保护你的电脑」**：点击「更多信息」→「仍要运行」即可。
-
-首次启动会进入设置页，按提示扫码登录后即可使用。配置保存在程序所在目录的
-`config.json`，升级安装不会影响配置。
-
-### 卸载
-
-在「设置 → 应用」或「控制面板 → 程序和功能」中卸载 SodaM；用 winget 装的也可以：
-
-```powershell
-winget uninstall --id sodahub-org.SodaM -e
-```
+首次运行若弹出 **「Windows 已保护你的电脑」**：点击「更多信息」→「仍要运行」。
+升级时退出旧进程，用新版 `sodam.exe` 覆盖即可，同目录的配置、日志、缓存保留。
 
 ## 打包
 

@@ -24,7 +24,7 @@ env:
 jobs:
   # 只构建 Windows x64（AMD64）：本地不编译，构建与测试统一交给远端 Windows CI。
   windows-package:
-    name: Windows x64 installer
+    name: Windows x64 portable
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -35,24 +35,26 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --workspace
 
-      - name: Install Inno Setup
-        run: choco install innosetup -y --no-progress
+      - name: Install WinRAR
+        run: choco install winrar -y --no-progress
         shell: pwsh
 
-      - name: Create Windows installer
+      - name: Create portable zip
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' |
             Select-Object -First 1).Matches.Groups[1].Value
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" `
-            packaging/windows/sodam.iss
+          New-Item -ItemType Directory -Force release | Out-Null
+          $zip = "release\sodam-$version-windows-x64-portable.zip"
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          & "C:\Program Files\WinRAR\WinRAR.exe" a -afzip -m0 -ep1 -y `
+            $zip "target\release\sodam.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $setup = "release/sodam-$version-windows-x64-setup.exe"
-          if (-not (Test-Path $setup)) { throw "installer not found: $setup" }
-          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-          "$hash  $(Split-Path $setup -Leaf)" | Out-File -FilePath "$setup.sha256" -Encoding ascii
+          if (-not (Test-Path $zip)) { throw "portable zip not found: $zip" }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Out-File -FilePath "$zip.sha256" -Encoding ascii
 
-      - name: Upload installer artifact
+      - name: Upload portable artifact
         uses: actions/upload-artifact@v4
         with:
           name: sodam-windows-x64
@@ -102,7 +104,7 @@ jobs:
         run: |
           Set-Location release
           Remove-Item SHA256SUMS -ErrorAction SilentlyContinue
-          $lines = Get-ChildItem -File -Filter *.exe | Sort-Object Name | ForEach-Object {
+          $lines = Get-ChildItem -File -Filter *.zip | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($_.Name)"
           }
@@ -120,12 +122,12 @@ jobs:
 
             Packages built by GitHub Actions.
 
-            Windows (x64 installer, per-user):
-            - `windows-x64` 安装包，双击安装，见 README「Windows 下载安装」
+            Windows (x64 portable):
+            - `windows-x64-portable.zip`：解压后直接运行 `sodam.exe`，配置、日志、缓存都在 exe 同目录
 
             - `SHA256SUMS`
           files: |
-            release/*.exe
+            release/*.zip
             release/SHA256SUMS
           draft: false
           prerelease: false
