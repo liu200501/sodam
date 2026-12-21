@@ -2666,7 +2666,6 @@ impl Root {
             Some(scene) => QueueOrigin::FeedMode(scene.sub_queue_type.clone()),
             None => QueueOrigin::Feed,
         };
-        let supports_play_mode = origin.supports_play_mode();
         // 队列已经就位，自己留下的切换态必须在这里终结。
         //
         // `switching_queue` 会让歌词页整页停在「正在切换」的加载态
@@ -2687,11 +2686,10 @@ impl Root {
         self.playback_error = None;
         self.new_playback_round();
         self.queue_origin = origin;
-        // 听歌模式/电台固定列表循环；推荐页保留用户选择的播放模式（支持循环播放）。
-        if !supports_play_mode {
-            self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
-            self.queue.reset_shuffle_round();
-        }
+        // 进入推荐流/听歌模式先按列表循环开始，避免沿用上一张歌单的单曲循环
+        // 让推荐流停在同一首；推荐页加载后仍可通过模式按钮切换循环模式。
+        self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
+        self.queue.reset_shuffle_round();
         self.recommendation = Some(source);
         self.sync_queue_cache();
         let covers: Vec<String> = self
@@ -3371,9 +3369,9 @@ impl Root {
         label: &str,
         cx: &mut Context<Self>,
     ) -> u64 {
-        // 听歌模式/电台没有播放模式（按钮也不显示），统一按列表循环推进；
-        // 推荐页保留用户选好的模式，支持循环播放。
-        if !origin.supports_play_mode() {
+        // 推荐流/听歌模式/电台统一从列表循环开始，避免上一张歌单留下的
+        // 单曲循环让流停在同一首；推荐页加载后仍可手动切换模式。
+        if origin.is_feed_like() {
             self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
             self.queue.reset_shuffle_round();
         }
