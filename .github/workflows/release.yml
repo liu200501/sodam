@@ -75,14 +75,28 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Normalize release tag
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG.Trim()
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Fetch tag object
-        run: git fetch --force origin "refs/tags/${env:RELEASE_TAG}:refs/tags/${env:RELEASE_TAG}" --no-tags
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}" --no-tags
 
       - name: Read changelog from tag message
         id: tagnotes
         shell: pwsh
         run: |
-          $notes = git tag -l --format='%(contents)' $env:RELEASE_TAG
+          $tag = $env:RELEASE_TAG
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          $notes = git tag -l --format='%(contents)' $tag
           if ([string]::IsNullOrWhiteSpace($notes)) {
             $notes = "（本次发布未附更新说明：请用附注 tag 携带 changelog）"
           }
@@ -114,6 +128,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           name: SodaM ${{ env.RELEASE_TAG }}
           body: |
             ${{ steps.tagnotes.outputs.notes }}
