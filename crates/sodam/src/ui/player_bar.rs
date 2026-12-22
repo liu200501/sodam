@@ -8,6 +8,7 @@ use gpui::{
     canvas, div, px, svg, uniform_list, ClickEvent, Context, IntoElement, MouseButton,
     MouseDownEvent,
 };
+use std::collections::HashSet;
 
 use crate::app::Root;
 use crate::ui::artwork::{cover, icon_button};
@@ -805,6 +806,7 @@ fn queue_slots(root: &Root) -> Vec<QueueSlot> {
     let tracks = root.queue.tracks();
     let current = root.queue.index();
     let mut slots = Vec::new();
+    let mut shown = HashSet::new();
 
     // 顺序仍是「已播放 → 正在播放 → 接下来」；
     // 打开抽屉时把滚动位置锚到「正在播放」（向上滑看已播放，向下滑看接下来）。
@@ -821,6 +823,7 @@ fn queue_slots(root: &Root) -> Vec<QueueSlot> {
         if !history.is_empty() {
             slots.push(QueueSlot::History(history.len()));
             for index in history {
+                shown.insert(index);
                 slots.push(QueueSlot::Track {
                     index,
                     playing: false,
@@ -829,6 +832,7 @@ fn queue_slots(root: &Root) -> Vec<QueueSlot> {
         }
     }
     if current < tracks.len() {
+        shown.insert(current);
         slots.push(QueueSlot::NowPlaying);
         slots.push(QueueSlot::Track {
             index: current,
@@ -836,9 +840,15 @@ fn queue_slots(root: &Root) -> Vec<QueueSlot> {
         });
     }
     // 「接下来」按真实播放顺序排：列表循环是列表顺序，随机播放是预先算好的
-    // 随机轮次（`Queue::upcoming`），单曲循环则为空。不能再按 `current + 1..len`
-    // 顺序给——随机模式下那样显示的和实际播放不符。
-    let upcoming = root.queue.upcoming();
+    // 随机轮次（`Queue::upcoming`），单曲循环仍列出队列其余曲目。不能再按
+    // `current + 1..len` 顺序给——随机模式下那样显示的和实际播放不符。
+    // 过滤掉已在「已播放 / 正在播放」出现过的项，避免单曲循环环绕时重复两行。
+    let upcoming: Vec<usize> = root
+        .queue
+        .upcoming()
+        .into_iter()
+        .filter(|index| !shown.contains(index))
+        .collect();
     if !upcoming.is_empty() {
         slots.push(QueueSlot::Upcoming(upcoming.len()));
         for index in upcoming {

@@ -247,6 +247,20 @@ impl Queue {
         self.current()
     }
 
+    /// 用户手动「下一首」。
+    ///
+    /// 与自动续播 [`Queue::advance`] 的区别只在单曲循环：自动播完仍停在当前曲目重播，
+    /// 手动点下一首则按列表前进到下一首（到末尾回到开头），播放模式保持单曲循环。
+    /// 队列始终保持完整，不会因为单曲循环变成只有当前这一首。
+    pub fn advance_manual(&mut self) -> Option<&TrackItem> {
+        if self.mode == PlayMode::RepeatOne && !self.tracks.is_empty() {
+            self.bump();
+            self.index = (self.index + 1) % self.tracks.len();
+            return self.current();
+        }
+        self.advance()
+    }
+
     /// 取随机播放的下一个下标，并推进 `shuffle_round`。
     ///
     /// `shuffle_round` 若为空就现生成一轮：除当前曲目外的全部下标随机排列。
@@ -447,7 +461,9 @@ impl Queue {
     ///
     /// * 列表循环：当前项之后到末尾，再绕回开头；
     /// * 随机播放：`shuffle_round` 里尚未播的部分；
-    /// * 单曲循环：空（一直播当前这首）。
+    /// * 单曲循环：队列里除当前曲目外的全部曲目，按列表顺序从下一首开始环绕。
+    ///   单曲循环只影响自动播完后的行为（重播当前曲），不代表歌单只剩这一首；
+    ///   手动下一首仍会沿这个顺序切歌。
     ///
     /// 返回的是下标，调用方用 `tracks()[i]` 取曲目。
     pub fn upcoming(&self) -> Vec<usize> {
@@ -455,7 +471,13 @@ impl Queue {
             return Vec::new();
         }
         match self.mode {
-            PlayMode::RepeatOne => Vec::new(),
+            PlayMode::RepeatOne => {
+                let len = self.tracks.len();
+                if len <= 1 {
+                    return Vec::new();
+                }
+                (1..len).map(|step| (self.index + step) % len).collect()
+            }
             PlayMode::ListLoop => {
                 // 不回绕到当前项之前：那部分由抽屉的「已播放」段渲染，
                 // 环绕会让同一首歌出现两行。列表循环真正的回绕发生在
@@ -1112,12 +1134,27 @@ mod tests {
     }
 
     #[test]
-    fn upcoming_is_empty_for_repeat_one() {
+    fn repeat_one_keeps_full_queue_and_manual_next_moves_on() {
         let mut queue = Queue::new(tracks(3));
         queue.mode = PlayMode::RepeatOne;
-        assert!(queue.upcoming().is_empty());
+        queue.jump(1);
+        // 单曲循环时歌单仍然完整可见：从当前曲之后环绕列出全部其余曲目。
+        assert_eq!(queue.upcoming(), vec![2, 0]);
+        assert_eq!(queue.len(), 3);
+        // 自动播完重播当前曲目，不移动队列下标。
         queue.advance();
-        assert_eq!(queue.index(), 0);
+        assert_eq!(queue.index(), 1);
+        // 手动下一首按列表前进，模式保持单曲循环，队列不被删改。
+        assert_eq!(queue.advance_manual().unwrap().id, "2");
+        assert_eq!(queue.mode, PlayMode::RepeatOne);
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue.advance_manual().unwrap().id, "0");
+        assert_eq!(queue.advance_manual().unwrap().id, "1");
+        assert_eq!(queue.advance_manual().unwrap().id, "2");
+        // 列表循环 / 随机播放下手动下一首沿用原有推进逻辑。
+        let mut list = Queue::new(tracks(3));
+        list.jump(0);
+        assert_eq!(list.advance_manual().unwrap().id, "1");
     }
 
     #[test]

@@ -2686,10 +2686,13 @@ impl Root {
         self.playback_error = None;
         self.new_playback_round();
         self.queue_origin = origin;
-        // 进入推荐流/听歌模式先按列表循环开始，避免沿用上一张歌单的单曲循环
-        // 让推荐流停在同一首；推荐页加载后仍可通过模式按钮切换循环模式。
-        self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
-        self.queue.reset_shuffle_round();
+        // 推荐页保留用户选好的播放模式：单曲循环只让自动播完重播当前曲，
+        // 队列仍完整保留、手动下一首照常前进、推荐流也继续分页。
+        // 听歌模式 / 电台不支持切换模式，固定列表循环。
+        if !self.queue_origin.supports_play_mode() {
+            self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
+            self.queue.reset_shuffle_round();
+        }
         self.recommendation = Some(source);
         self.sync_queue_cache();
         let covers: Vec<String> = self
@@ -3369,9 +3372,8 @@ impl Root {
         label: &str,
         cx: &mut Context<Self>,
     ) -> u64 {
-        // 推荐流/听歌模式/电台统一从列表循环开始，避免上一张歌单留下的
-        // 单曲循环让流停在同一首；推荐页加载后仍可手动切换模式。
-        if origin.is_feed_like() {
+        // 听歌模式 / 电台固定列表循环；推荐页保留用户选好的播放模式。
+        if origin.is_feed_like() && !origin.supports_play_mode() {
             self.queue.mode = sodam_core::queue::PlayMode::ListLoop;
             self.queue.reset_shuffle_round();
         }
@@ -3972,21 +3974,10 @@ impl Root {
         {
             return;
         }
-        // 推荐流要保证「接下来还有足够的歌可播」：
-        //
-        // * 列表循环：按顺序剩余量算，和原来一致；
-        // * 随机播放：下一首在整个队列里随机挑，所以按「总长度」算；
-        // * 单曲循环：一直播当前这首，不需要追加，直接放行。
-        let remaining = match self.queue.mode {
-            sodam_core::queue::PlayMode::ListLoop => {
-                self.queue.len().saturating_sub(self.queue.index() + 1)
-            }
-            sodam_core::queue::PlayMode::Shuffle => self.queue.len(),
-            sodam_core::queue::PlayMode::RepeatOne => {
-                self.loading_recommendation = false;
-                return;
-            }
-        };
+        // 推荐流要保证「接下来还有足够的歌可播」：单曲循环只影响自动播完时重播，
+        // 手动下一首仍会沿队列前进，所以和列表循环一样按剩余量计算并继续追加；
+        // 随机播放下一首在整个队列里挑，按总长度算。
+        let remaining = Self::recommendation_remaining(&self.queue);
         if remaining >= 6 {
             return;
         }
@@ -4038,6 +4029,19 @@ impl Root {
             });
         })
         .detach();
+    }
+
+    /// 推荐流还差多少首才触发下一页加载。
+    ///
+    /// 单曲循环与列表循环都按当前曲之后剩余量算：单曲循环虽然自动重播当前曲，
+    /// 队列仍然完整、手动下一首也会前进，所以不能因为单曲循环就停止追加推荐。
+    fn recommendation_remaining(queue: &Queue) -> usize {
+        match queue.mode {
+            PlayMode::ListLoop | PlayMode::RepeatOne => {
+                queue.len().saturating_sub(queue.index() + 1)
+            }
+            PlayMode::Shuffle => queue.len(),
+        }
     }
 
     /// 账号身份变化：不可播结论与逐曲冷却都属于旧身份，必须一起作废。
@@ -6151,7 +6155,12 @@ impl Root {
         // 切歌时丢掉进度预览，避免「拖到一半换歌」把 seek 用到新歌上。
         // 队列当前项不会被移除（remove 拒绝当前项），所以直接推进即可。
         self.drop_progress_preview();
-        self.queue.advance();
+        // 手动下一首在单曲循环下也要换歌；自动播完重播当前曲仍走 `advance`。
+        if user_initiated {
+            self.queue.advance_manual();
+        } else {
+            self.queue.advance();
+        }
         self.sync_queue_cache();
         self.start_track(user_initiated, cx);
     }
@@ -9458,6 +9467,43 @@ mod queue_switch_callback_tests {
             assert_eq!(root.switching_queue, None, "自己留下的切换态由自己收");
             assert!(!root.loading_recommendation, "加载态由自己收");
             assert!(root.recommendation.is_some(), "分页源要跟着就位");
+        });
+    }
+
+    /// 进入推荐页不重置用户选好的单曲循环；单曲循环下队列仍完整、分页照常算剩余量。
+    #[gpui::test]
+    async fn entering_the_feed_keeps_repeat_one_and_keeps_paginating(cx: &mut TestAppContext) {
+        let root = open_root(cx);
+        cx.update_entity(&root, |root, cx| {
+            root.queue.mode = PlayMode::RepeatOne;
+            root.queue.replace(vec![track("old-1"), track("old-2")], 0);
+            let switch_seq = root.begin_queue_switch(QueueOrigin::Feed, "推荐队列", cx);
+            assert_eq!(root.queue.mode, PlayMode::RepeatOne, "推荐页要保留用户的单曲循环选择");
+            let load_seq = root.recommendation_load_seq;
+            let load_nav_seq = root.nav_seq;
+
+            root.recommendation_load_settled(
+                RecommendationLoadTicket {
+                    load_seq,
+                    load_nav_seq,
+                    switch_seq,
+                },
+                false,
+                false,
+                Some(Ok(sodam_core::library::RecommendedStart {
+                    source: RecommendationSource::new(),
+                    tracks: vec![track("r-1"), track("r-2"), track("r-3")],
+                })),
+                cx,
+            );
+
+            assert_eq!(root.queue.mode, PlayMode::RepeatOne, "落地时也不许改模式");
+            assert_eq!(root.queue.len(), 3, "单曲循环不删减队列");
+            assert_eq!(
+                Root::recommendation_remaining(&root.queue),
+                2,
+                "单曲循环下也按剩余量触发推荐分页，不能提前停止加载"
+            );
         });
     }
 
