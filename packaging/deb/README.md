@@ -7,10 +7,10 @@
 
 ```bash
 cargo build --release --locked --workspace
-packaging/deb/make-deb.sh <x86_64|aarch64> [version] [release]
+packaging/deb/make-deb.sh <x86_64|aarch64> [release]
 ```
 
-- 版本默认取 `Cargo.toml` 的 `[workspace.package] version`，发布号默认 `1`；
+- 版本统一从仓库根目录 `Version.json` 读取（经 `SODAM_VERSION` 环境变量），发布号默认 `1`；
 - 架构映射：`x86_64` → `amd64`，`aarch64` → `arm64`；
 - 输出 `sodam_<version>_<arch>.deb` 与 `sodam_<version>_<arch>.deb.sha256`；
 - 运行依赖：`dpkg-deb`（`dpkg-dev`）、`sha256sum`、`install`，只需在 Linux 上执行。

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # 从已构建的 release 二进制直接打 Debian/Ubuntu `.deb` 包（不重新编译）。
 #
-# 用法：packaging/deb/make-deb.sh <x86_64|aarch64> [version] [release]
+# 版本号统一来自 Version.json（经 SODAM_VERSION 环境变量）。
+# 用法：packaging/deb/make-deb.sh <x86_64|aarch64> [release]
 #
 # 运行依赖：dpkg-deb（dpkg 自带）、sha256sum、install。
 # 产物：sodam_<version>_<amd64|arm64>.deb 与同名 `.sha256`。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-target_arch=${1:?usage: make-deb.sh <x86_64|aarch64> [version] [release]}
-version=${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)}
-release=${3:-1}
+target_arch=${1:?usage: make-deb.sh <x86_64|aarch64> [release]}
+source scripts/version.sh
+version=${SODAM_VERSION}
+release=${2:-1}
 version=${version#v}
 
 case "$target_arch" in

@@ -1410,7 +1410,7 @@ impl LogOutlet {
     /// （后来者要先叫醒首实例）不能被这条记录拖住；等不到就让它留在写队列里。
     pub fn record_startup(&self) {
         let record = LogRecord::new(LogLevel::Info, LogTopic::App, "startup")
-            .field("version", env!("CARGO_PKG_VERSION"))
+            .field("version", crate::VERSION)
             .field("os", std::env::consts::OS)
             .field("arch", std::env::consts::ARCH);
         self.record(&record);

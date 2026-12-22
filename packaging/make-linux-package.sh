@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Build a pacman-compatible .pkg.tar.zst from an already-built Linux binary.
-# Usage: packaging/make-linux-package.sh <x86_64|aarch64> [version] [release]
+# 版本号统一来自 Version.json（经 SODAM_VERSION 环境变量）。
+# Usage: packaging/make-linux-package.sh <x86_64|aarch64> [release]
 set -euo pipefail
 
-target_arch=${1:?usage: make-linux-package.sh <x86_64|aarch64> [version] [release]}
-version=${2:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)}
-release=${3:-1}
+cd "$(dirname "$0")/.."
+source scripts/version.sh
+
+target_arch=${1:?usage: make-linux-package.sh <x86_64|aarch64> [release]}
+version=${SODAM_VERSION}
+release=${2:-1}
 
 case "$target_arch" in
   x86_64|aarch64) ;;

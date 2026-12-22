@@ -80,13 +80,14 @@ scripts/run.sh     # 启动 GUI（带 MemoryMax 护栏）
 
 ## 发布流程（维护者）
 
-1. 改版本号：`Cargo.toml` 的 `[workspace.package] version`（`Cargo.lock` 同步）、
-   `packaging/arch/PKGBUILD`、README 里的版本示例。
+1. 改版本号：只改仓库根目录 `Version.json` 的 `version`。程序版本、日志、安装包、
+   Release 文件名与 tag 都通过 `SODAM_VERSION` 从它读取；`Cargo.toml` 的 `0.0.0` 固定不动。
 2. 先把发布说明写进 `changelog.txt`，直接打**附注 tag**（tag message 就是发布说明），
    随 `main` 一起推：
    ```bash
-   git tag -a v0.3.2 -F changelog.txt
-   git push origin main && git push origin v0.3.2
+   source scripts/version.sh
+   git tag -a "v${SODAM_VERSION}" -F changelog.txt
+   git push origin main && git push origin "v${SODAM_VERSION}"
    ```
 3. tag 触发的 CI 构建四平台产物、创建 GitHub Release，并自动重建 pacman 源与官网。
    ⚠️ macOS zip 不是确定性构建（打包时间戳、ad-hoc 签名等会让两次构建字节不同），

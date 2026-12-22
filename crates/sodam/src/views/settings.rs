@@ -1729,7 +1729,7 @@ pub(crate) fn settings_view(
                                         .text_size(theme::Text::Small.size())
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme::text())
-                                        .child(format!("SodaM v{}", env!("CARGO_PKG_VERSION"))),
+                                        .child(format!("SodaM v{}", sodam_core::VERSION)),
                                 )
                                 .child(
                                     div()

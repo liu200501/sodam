@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 发版后同步 Homebrew Cask 到 sodahub-org/homebrew-tap。
 # 用法：packaging/homebrew/sync-tap.sh
-#   1. 从 Cargo.toml 读版本号，从 Release 的 SHA256SUMS 拉 macOS 包校验和
+#   1. 从 Version.json（SODAM_VERSION）读版本号，从 Release 的 SHA256SUMS 拉 macOS 包校验和
 #   2. 更新 packaging/homebrew/sodam.rb（记得把这里的改动一并提交）
 #   3. 推送到 sodahub-org/homebrew-tap 的 Casks/sodam.rb
 set -euo pipefail
@@ -9,10 +9,11 @@ cd "$(dirname "$0")/../.."
 
 repo=sodahub-org/sodam
 tap=sodahub-org/homebrew-tap
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+source scripts/version.sh
+version=${SODAM_VERSION}
 cask=packaging/homebrew/sodam.rb
 
-[[ -n "$version" ]] || { echo "读不到 Cargo.toml 版本号" >&2; exit 1; }
+[[ -n "$version" ]] || { echo "读不到 Version.json 版本号" >&2; exit 1; }
 
 sha=$(curl -fsSL "https://github.com/${repo}/releases/download/v${version}/SHA256SUMS" \
   | awk -v f="sodam-${version}-macos-aarch64.zip" '$2 == f {print $1}')

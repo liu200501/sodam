@@ -10,7 +10,7 @@
 
 #define MyAppName "SodaM"
 #ifndef MyAppVersion
-#define MyAppVersion "0.1.1"
+#define MyAppVersion GetEnv("SODAM_VERSION")
 #endif
 
 [Setup]

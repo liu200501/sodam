@@ -8,7 +8,8 @@ CI 的 Windows 安装包 job 用 `packaging/windows/sodam.iss` 生成
 本地手动构建需要 Inno Setup 6：
 
 ```powershell
-ISCC.exe /DMyAppVersion=<版本> packaging/windows/sodam.iss
+$env:SODAM_VERSION = & .\scripts\version.ps1
+ISCC.exe packaging/windows/sodam.iss
 ```
 
 ## 安装行为

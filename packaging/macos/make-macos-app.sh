@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Build a SodaM.app bundle from an already-built macOS binary.
-# Usage: packaging/macos/make-macos-app.sh [version]
+# 版本号统一来自 Version.json（经 SODAM_VERSION 环境变量）。
+# Usage: packaging/macos/make-macos-app.sh
 #   - expects target/release/sodam (arm64); run `cargo build --release --locked` first
 #   - produces sodam-<version>-macos-aarch64.zip (+ .sha256) in the repo root
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-version=${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)}
+source scripts/version.sh
+version=${SODAM_VERSION}
 [[ -x target/release/sodam ]] || {
   echo "target/release/sodam is missing; run cargo build --release first" >&2
   exit 1

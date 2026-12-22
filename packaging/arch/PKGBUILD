@@ -1,6 +1,8 @@
 # Maintainer: sodahub-org <https://github.com/sodahub-org/sodam>
 pkgname=sodam
-pkgver=0.4.3
+_sodam_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "${_sodam_root}/scripts/version.sh"
+pkgver=${SODAM_VERSION}
 pkgrel=1
 pkgdesc='Native Qishui Music client built with GPUI'
 arch=('x86_64' 'aarch64')

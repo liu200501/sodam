@@ -330,7 +330,8 @@ sudo apt remove sodam
 
 ## Arch Linux 下载安装
 
-SodaM 的 GitHub Release 提供 Arch Linux `pacman` 安装包，当前版本为 [`v0.4.3`](https://github.com/sodahub-org/sodam/releases/tag/v0.4.3)。
+SodaM 的 GitHub Release 提供 Arch Linux `pacman` 安装包，版本号以仓库根目录
+[`Version.json`](Version.json) 为准。
 
 ### 1. 确认系统架构
 
@@ -348,7 +349,9 @@ mkdir -p /tmp/sodam-install
 cd /tmp/sodam-install
 
 arch=$(uname -m)
-version=0.4.3
+# 从最新 Release 读取版本号，与仓库 Version.json 一致
+version=$(curl -fsSL https://api.github.com/repos/sodahub-org/sodam/releases/latest \
+  | grep -o '"tag_name": *"v[^"]*"' | head -1 | sed 's/.*"v//; s/"$//')
 base_url=https://github.com/sodahub-org/sodam/releases/download/v${version}
 
 curl -fLO ${base_url}/SHA256SUMS
@@ -359,7 +362,7 @@ grep "sodam-${version}-1-${arch}\.pkg\.tar\.zst$" SHA256SUMS | sha256sum -c -
 校验输出必须包含 `OK`：
 
 ```text
-sodam-0.4.3-1-x86_64.pkg.tar.zst: OK
+sodam-<版本号>-1-x86_64.pkg.tar.zst: OK
 ```
 
 ### 3. 安装
@@ -406,8 +409,8 @@ sudo pacman -Syu               # 之后随系统一起升级
 
 ## macOS 下载安装（Apple Silicon）
 
-macOS 版已在 Apple Silicon（M 系列）真机实测。当前版本为
-[`v0.4.3`](https://github.com/sodahub-org/sodam/releases/tag/v0.4.3)，两种安装方式任选。
+macOS 版已在 Apple Silicon（M 系列）真机实测。版本号以仓库根目录
+[`Version.json`](Version.json) 为准，两种安装方式任选。
 
 ### 方式一：Homebrew（推荐，预编译 `.app`）
 
@@ -435,7 +438,9 @@ Homebrew 按架构要求拦下。安装后如仍被 Gatekeeper 拦截，用下�
 mkdir -p /tmp/sodam-install
 cd /tmp/sodam-install
 
-version=0.4.3
+# 从最新 Release 读取版本号，与仓库 Version.json 一致
+version=$(curl -fsSL https://api.github.com/repos/sodahub-org/sodam/releases/latest \
+  | grep -o '"tag_name": *"v[^"]*"' | head -1 | sed 's/.*"v//; s/"$//')
 base_url=https://github.com/sodahub-org/sodam/releases/download/v${version}
 
 curl -fLO ${base_url}/SHA256SUMS
@@ -446,7 +451,7 @@ grep "sodam-${version}-macos-aarch64\.zip$" SHA256SUMS | shasum -a 256 -c -
 校验输出必须包含 `OK`：
 
 ```text
-sodam-0.4.3-macos-aarch64.zip: OK
+sodam-<版本号>-macos-aarch64.zip: OK
 ```
 
 #### 2. 安装
@@ -487,7 +492,8 @@ Windows 版已在 Windows 10/11 x64 真机实测，GitHub Release 提供**便携
 ```powershell
 mkdir D:\SodaM; cd D:\SodaM
 
-$version = "0.4.3"
+# 从最新 Release 读取版本号，与仓库 Version.json 一致
+$version = (Invoke-RestMethod "https://api.github.com/repos/sodahub-org/sodam/releases/latest").tag_name -replace '^v', ''
 $base = "https://github.com/sodahub-org/sodam/releases/download/v$version"
 $name = "sodam-$version-windows-x64-portable.zip"
 
@@ -504,6 +510,9 @@ Expand-Archive $name -DestinationPath .
 升级时退出旧进程，用新版 `sodam.exe` 覆盖即可，同目录的配置、日志、缓存保留。
 
 ## 打包
+
+所有安装包、程序内版本显示与 Release tag 的版本号统一来自根目录 `Version.json`（经
+`SODAM_VERSION` 环境变量）；`Cargo.toml` 里的 `0.0.0` 只是 Cargo 占位版本号。
 
 ### Arch Linux（pacman）
 

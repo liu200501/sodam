@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag, for example v0.1.1'
-        required: true
+        description: '可选：必须与 Version.json 的 v<version> 一致，留空自动取'
+        required: false
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.release_tag || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -28,6 +28,12 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+
+      - name: Load version
+        shell: pwsh
+        run: |
+          $version = & .\scripts\version.ps1
+          "SODAM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       # Windows runner 自带 VS Build Tools。
       - uses: dtolnay/rust-toolchain@stable
@@ -42,8 +48,8 @@ jobs:
       - name: Create portable zip
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' |
-            Select-Object -First 1).Matches.Groups[1].Value
+          $version = $env:SODAM_VERSION.Trim()
+          if (-not $version) { throw "SODAM_VERSION 为空：Version.json 未正确加载" }
           New-Item -ItemType Directory -Force release | Out-Null
           $zip = "release\sodam-$version-windows-x64-portable.zip"
           Remove-Item $zip -ErrorAction SilentlyContinue
@@ -75,11 +81,25 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Load version
+        shell: pwsh
+        run: |
+          $version = & .\scripts\version.ps1
+          "SODAM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Normalize release tag
         shell: pwsh
         run: |
-          $tag = $env:RELEASE_TAG.Trim()
-          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          $version = $env:SODAM_VERSION.Trim()
+          if (-not $version) { throw "SODAM_VERSION 为空：Version.json 未正确加载" }
+          $tag = "v$version"
+          if ($env:RELEASE_TAG -and $env:RELEASE_TAG.Trim()) {
+            $requested = $env:RELEASE_TAG.Trim()
+            if (-not $requested.StartsWith('v')) { $requested = "v$requested" }
+            if ($requested -ne $tag) {
+              throw "release tag $requested 与 Version.json 的 $version 不一致"
+            }
+          }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Fetch tag object
@@ -87,7 +107,6 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:RELEASE_TAG
-          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
           git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}" --no-tags
 
       - name: Read changelog from tag message
@@ -95,7 +114,6 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:RELEASE_TAG
-          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
           $notes = git tag -l --format='%(contents)' $tag
           if ([string]::IsNullOrWhiteSpace($notes)) {
             $notes = "（本次发布未附更新说明：请用附注 tag 携带 changelog）"

@@ -22,6 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Load version
+        shell: pwsh
+        run: |
+          $version = & .\scripts\version.ps1
+          "SODAM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       # Windows runner 自带 VS Build Tools；托盘（tray-icon）与 DirectX 后端无需额外系统依赖。
       - uses: dtolnay/rust-toolchain@stable
         with:
