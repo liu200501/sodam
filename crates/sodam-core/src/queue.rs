@@ -581,26 +581,23 @@ impl Queue {
 
     /// 下一首会是谁（不改状态，用于**预取**）。
     ///
-    /// * 单曲循环：当前曲目；
-    /// * 列表循环：列表里的下一首（到末尾回到第一首）；
-    /// * 随机播放：无法预知下一首，退化为「列表里的下一首」，
-    ///   只用来预热缓存，不影响实际播放顺序。
+    /// 单曲循环只影响自动播完后的行为（重播当前曲），手动「下一首」仍按列表前进，
+    /// 所以预取同样按列表里的下一首（到末尾回到第一首）计算；
+    /// 随机播放无法预知下一首，退化为「列表里的下一首」，
+    /// 只用来预热缓存，不影响实际播放顺序。
     pub fn peek_next(&self) -> Option<&TrackItem> {
         if self.tracks.is_empty() {
             return None;
         }
-        match self.mode {
-            PlayMode::RepeatOne => self.current(),
-            _ => self.tracks.get((self.index + 1) % self.tracks.len()),
-        }
+        self.tracks.get((self.index + 1) % self.tracks.len())
     }
 
     /// 接下来会按序播放的至多 `count` 首（不改状态，用于**多首预取**）。
     ///
-    /// * 列表循环：从当前曲目之后起环绕取，绕回当前曲目即停，并按 id 去重；
-    /// * 单曲循环：只返回当前曲目；
-    /// * 随机播放：同样按列表顺序给出候选，仅用于预热缓存——真正的下一首
-    ///   由 `advance` 随机决定，预热没命中只是多下一次请求。
+    /// 所有模式都从当前曲目之后起环绕取，绕回当前曲目即停，并按 id 去重：
+    /// 单曲循环只影响自动播完重播当前曲，手动下一首 / 失败跳歌仍可能前进；
+    /// 随机播放的候选只用于预热缓存——真正的下一首由 `advance` 随机决定，
+    /// 预热没命中只是多下一次请求。
     ///
     /// 与 [`Queue::advance`] 的推进规则保持一致。
     pub fn peek_ahead(&self, count: usize) -> Vec<&TrackItem> {
@@ -608,27 +605,18 @@ impl Queue {
         if self.tracks.is_empty() || count == 0 {
             return out;
         }
-        match self.mode {
-            PlayMode::RepeatOne => {
-                if let Some(current) = self.current() {
-                    out.push(current);
-                }
+        let len = self.tracks.len();
+        let mut cursor = self.index;
+        let mut seen: HashSet<&str> = HashSet::new();
+        while out.len() < count {
+            cursor = (cursor + 1) % len;
+            // 绕回当前曲目：到此为止（不预取正在播的这首）
+            if cursor == self.index {
+                break;
             }
-            _ => {
-                let len = self.tracks.len();
-                let mut cursor = self.index;
-                let mut seen: HashSet<&str> = HashSet::new();
-                while out.len() < count {
-                    cursor = (cursor + 1) % len;
-                    // 绕回当前曲目：到此为止（不预取正在播的这首）
-                    if cursor == self.index {
-                        break;
-                    }
-                    let track = &self.tracks[cursor];
-                    if seen.insert(track.id.as_str()) {
-                        out.push(track);
-                    }
-                }
+            let track = &self.tracks[cursor];
+            if seen.insert(track.id.as_str()) {
+                out.push(track);
             }
         }
         out
@@ -1344,7 +1332,7 @@ mod tests {
         assert!(Queue::default().peek_ahead(3).is_empty());
         let single = Queue::new(tracks(1));
         assert!(single.peek_ahead(3).is_empty());
-        // 单曲循环：只返回当前曲目
+        // 单曲循环：手动下一首仍按列表前进，预取同样返回后面的曲目
         let mut queue = Queue::new(tracks(3));
         queue.mode = PlayMode::RepeatOne;
         let ahead: Vec<_> = queue
@@ -1352,7 +1340,14 @@ mod tests {
             .iter()
             .map(|t| t.title.clone())
             .collect();
-        assert_eq!(ahead, ["t0"]);
+        assert_eq!(ahead, ["t1", "t2"]);
+        queue.jump(1);
+        let ahead: Vec<_> = queue
+            .peek_ahead(3)
+            .iter()
+            .map(|t| t.title.clone())
+            .collect();
+        assert_eq!(ahead, ["t2", "t0"]);
         // 队列里有重复 id：不重复返回
         let mut dup = Queue::new(tracks(2));
         dup.append(vec![tracks(3)[2].clone()]);
