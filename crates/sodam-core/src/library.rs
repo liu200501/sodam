@@ -1155,6 +1155,20 @@ pub fn set_track_liked(session: &Session, track_id: &str, liked: bool) -> anyhow
     })
 }
 
+/// 把一首歌加入指定歌单（只加不删，原处保留）。
+pub fn append_playlist_track(
+    session: &Session,
+    playlist_id: &str,
+    track_id: &str,
+) -> anyhow::Result<()> {
+    let media = [libresoda::soda::media_ref::MediaRef::track(track_id)];
+    session
+        .soda()
+        .append_playlist_media(playlist_id, &media)
+        .map(|_| ())
+        .map_err(|err| wrap_err("加入歌单失败", err))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

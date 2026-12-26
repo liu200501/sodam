@@ -1213,7 +1213,7 @@ impl Root {
     /// 它还挂在引擎上，移除后「队列当前项」与「实际在播」会分叉。
     pub fn remove_from_queue(&mut self, index: usize, cx: &mut Context<Self>) {
         if index == self.queue.index() {
-            self.queue_menu = None;
+            self.song_menu = None;
             let message = self
                 .tr("正在播放的曲目不能从队列移除，可直接点「下一首」")
                 .to_string();
@@ -1222,7 +1222,7 @@ impl Root {
             return;
         }
         if self.queue.remove(index).is_some() {
-            self.queue_menu = None;
+            self.song_menu = None;
             self.sync_queue_cache();
             cx.notify();
         }
@@ -1276,6 +1276,137 @@ impl Root {
         // 同上：开关就在设置页上，一句状态行确认即可，不弹全局提示。
         self.set_status_text(message);
         cx.notify();
+    }
+
+    /// 设置页「下载目录」输入框改动：直接写进配置并排进后台写队列。
+    pub(crate) fn set_download_dir(&mut self, dir: String, cx: &mut Context<Self>) {
+        self.settings.download_dir = dir;
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// 从统一右键菜单点「移动到歌单」：弹出我创建的歌单选择框。
+    pub fn open_playlist_picker(&mut self, track: TrackItem, cx: &mut Context<Self>) {
+        let position = self.song_menu.as_ref().map(|menu| menu.position);
+        self.song_menu = None;
+        if self.session.is_none() {
+            self.set_status_text(self.tr("需要先登录才能移动到歌单"));
+            cx.notify();
+            return;
+        }
+        if self.playlists.is_empty() {
+            self.load_playlists(cx);
+        }
+        self.playlist_picker = Some(crate::app::PlaylistPicker {
+            track,
+            position: position.unwrap_or_else(|| gpui::point(gpui::px(80.0), gpui::px(80.0))),
+        });
+        cx.notify();
+    }
+
+    /// 选完歌单后把歌曲加入目标歌单（原处保留），选择框立即关闭。
+    pub fn add_track_to_playlist(
+        &mut self,
+        playlist_id: String,
+        playlist_title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(picker) = self.playlist_picker.take() else {
+            return;
+        };
+        let settings = self.settings.clone();
+        let auth_epoch = self.auth_epoch;
+        let track = picker.track;
+        let title = track.title.clone();
+        let work = cx.background_spawn(async move {
+            sodam_core::library::append_playlist_track(
+                &Session::new(settings),
+                &playlist_id,
+                &track.id,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |root, cx| {
+                if root.auth_epoch != auth_epoch {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        let message = root.localized(
+                            "已将「{}」加入歌单「{}」",
+                            &[title.clone(), playlist_title.clone()],
+                        );
+                        root.set_status_text(message);
+                    }
+                    Err(err) => {
+                        let message = root.failure_text("加入歌单失败", &err, REMOTE_TEXT);
+                        root.notify_error_once("playlist-append-failed", message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 右键「下载到本地」：后台解密落盘，再复制到设置里的下载目录。
+    /// 文件名沿用缓存的 `【歌曲名】曲目ID-档位.m4a`，重名自动加序号不覆盖。
+    pub fn download_track_to_local(&mut self, track: TrackItem, cx: &mut Context<Self>) {
+        self.song_menu = None;
+        let settings = self.settings.clone();
+        let dir = settings.resolved_download_dir();
+        let account_is_vip = self.account.as_ref().map(|account| account.vip);
+        let auth_epoch = self.auth_epoch;
+        let language = self.language;
+        let title = track.title.clone();
+        let work = cx.background_spawn(async move {
+            let session = Session::new(settings);
+            let cached = session
+                .download_to_cache(&track, account_is_vip)
+                .map_err(|err| err.to_string())?;
+            if cached.preview {
+                return Err(language
+                    .text("只拿到试听片段，未能下载整曲（请检查登录与签名服务）")
+                    .to_string());
+            }
+            let stem = sodam_core::cache::audio_cache_stem(
+                &track.title,
+                &track.id,
+                &session.quality_tag(),
+            );
+            std::fs::create_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+            let mut target = dir.join(format!("{stem}.m4a"));
+            let mut suffix = 1u32;
+            while target.exists() {
+                target = dir.join(format!("{stem} ({suffix}).m4a"));
+                suffix += 1;
+            }
+            std::fs::copy(&cached.path, &target)
+                .map_err(|err| format!("{}: {err}", target.display()))?;
+            Ok::<std::path::PathBuf, String>(target)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |root, cx| {
+                if root.auth_epoch != auth_epoch {
+                    return;
+                }
+                match result {
+                    Ok(path) => {
+                        let message = root.localized("已下载到：{}", &[path.display().to_string()]);
+                        root.set_status_text(message);
+                    }
+                    Err(err) => {
+                        let message =
+                            root.localized("下载「{}」失败：{}", &[title.clone(), err.clone()]);
+                        root.notify_error_once("download-local-failed", message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// 按比例跳转播放位置（0.0~1.0）。
@@ -4263,8 +4394,8 @@ impl Root {
         self.liked_ids_failed = false;
         self.liked_loaded = false;
         self.close_playlist_detail();
-        self.track_menu = None;
-        self.queue_menu = None;
+        self.song_menu = None;
+        self.playlist_picker = None;
         // 听歌模式是按账号给的内容：换号不清，新账号会先看到上一个账号的常用模式。
         self.reset_scene_state();
         self.set_nav(Nav::Settings, cx);
@@ -5526,7 +5657,7 @@ impl Root {
         let title = track.title.clone();
         let cover = track.cover.clone();
         let was_empty = self.queue.insert_next(vec![track]);
-        self.track_menu = None;
+        self.song_menu = None;
         self.set_status("下一首将播放：{}", std::slice::from_ref(&title));
         self.sync_queue_cache();
         self.ensure_covers(std::slice::from_ref(&cover), cx);
@@ -6302,6 +6433,11 @@ impl Root {
         // 详细日志即时生效。
         if old.detailed_logs != incoming.detailed_logs {
             log_outlet::set_global_detailed(incoming.detailed_logs);
+        }
+        // 下载目录：外部改了配置就同步输入框，不触发再写盘。
+        if old.download_dir != incoming.download_dir {
+            self.download_dir_field
+                .set_text(incoming.download_dir.clone());
         }
         // 音量与静音前音量：直接喂引擎（set_volume 内部已钳制）。
         if old.volume != incoming.volume || old.volume_before_mute != incoming.volume_before_mute {
@@ -9481,7 +9617,11 @@ mod queue_switch_callback_tests {
             root.queue.mode = PlayMode::RepeatOne;
             root.queue.replace(vec![track("old-1"), track("old-2")], 0);
             let switch_seq = root.begin_queue_switch(QueueOrigin::Feed, "推荐队列", cx);
-            assert_eq!(root.queue.mode, PlayMode::RepeatOne, "推荐页要保留用户的单曲循环选择");
+            assert_eq!(
+                root.queue.mode,
+                PlayMode::RepeatOne,
+                "推荐页要保留用户的单曲循环选择"
+            );
             let load_seq = root.recommendation_load_seq;
             let load_nav_seq = root.nav_seq;
 
