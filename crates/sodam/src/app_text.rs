@@ -143,6 +143,7 @@ impl Root {
             if search_slot {
                 self.search_fit_caret_in_view(window);
             }
+            self.sync_download_dir_field(window, cx);
             cx.notify();
         }
     }
@@ -157,6 +158,7 @@ impl Root {
             if search_slot {
                 self.search_fit_caret_in_view(window);
             }
+            self.sync_download_dir_field(window, cx);
             cx.notify();
         }
     }
@@ -170,6 +172,7 @@ impl Root {
             if search_slot {
                 self.search_fit_caret_in_view(window);
             }
+            self.sync_download_dir_field(window, cx);
             cx.notify();
         }
     }

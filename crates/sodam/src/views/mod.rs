@@ -3,7 +3,8 @@
 use gpui::prelude::*;
 use gpui::{
     canvas, div, fill, img, point, px, size, svg, uniform_list, AnyElement, Bounds, ClickEvent,
-    Div, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Stateful, Window,
+    Context, Div, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Stateful,
+    Window,
 };
 
 use crate::app::{LoginState, Nav, Root, VerifyWindowState};
@@ -234,7 +235,7 @@ fn track_row(
         .on_click(move |_event: &ClickEvent, _window, cx: &mut gpui::App| {
             let tracks = tracks.clone();
             play_entity.update(cx, |root, cx| {
-                root.track_menu = None;
+                root.song_menu = None;
                 root.play_selected_arc(tracks, index, cx);
             });
         })
@@ -242,10 +243,11 @@ fn track_row(
             MouseButton::Right,
             move |event: &MouseDownEvent, _window, cx: &mut gpui::App| {
                 menu_entity.update(cx, |root, cx| {
-                    root.queue_menu = None;
-                    root.track_menu = Some(crate::app::TrackMenu {
+                    root.playlist_picker = None;
+                    root.song_menu = Some(crate::app::SongMenu {
                         track: menu_track.clone(),
                         position: event.position,
+                        queue_index: None,
                     });
                     cx.notify();
                 });
@@ -991,7 +993,7 @@ fn playlist_grid(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                 .cursor_pointer()
                 .hover(|style| style.bg(theme::surface_hover()))
                 .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
-                    root.track_menu = None;
+                    root.song_menu = None;
                     root.open_playlist(id.clone(), None, cx);
                 }))
                 .child(cover(
@@ -1025,17 +1027,95 @@ fn playlist_grid(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// 歌曲行右键菜单：锚在鼠标位置，目前提供「下一首播放」。
-pub fn track_menu(root: &Root, cx: &mut Context<Root>) -> AnyElement {
-    let Some(menu) = &root.track_menu else {
+/// 统一的右键菜单项：图标 + 文案 + 点击动作。
+fn menu_item(
+    id: &'static str,
+    icon: &'static str,
+    label: String,
+    action: impl Fn(&mut Root, &mut Context<Root>) + 'static,
+    cx: &mut Context<Root>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::space::SM))
+        .px(px(theme::space::SM))
+        .py(px(theme::space::XS))
+        .rounded(px(theme::radius::ROW))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_hover()))
+        .text_size(theme::Text::Small.size())
+        .text_color(theme::text())
+        .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+            action(root, cx);
+        }))
+        .child(
+            svg()
+                .path(icons::path(icon))
+                .size(px(theme::ICON_SM))
+                .text_color(theme::text_muted()),
+        )
+        .child(label)
+        .into_any_element()
+}
+
+/// 统一的歌曲行右键菜单：所有列表、队列与播放条当前曲目共用这一份。
+pub fn song_menu(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    let Some(menu) = &root.song_menu else {
         return div().into_any_element();
     };
     let menu_track = menu.track.clone();
+    let position = menu.position;
+    let queue_index = menu.queue_index;
+    // 正在播放的曲目也可以弹菜单（「移动到歌单」「下载到本地」都有意义），
+    // 只是不显示「从队列移除」：它还挂在引擎上，移除会让队列与在播分叉。
+    let playing_id = root.queue.current().map(|track| track.id.clone());
+    let engine_id = root.engine.snapshot().track_id;
+    let can_remove = queue_index.is_some()
+        && playing_id.as_ref() != Some(&menu_track.id)
+        && engine_id != menu_track.id;
+
+    let next_track = menu_track.clone();
+    let picker_track = menu_track.clone();
+    let download_track = menu_track.clone();
+    let mut items = Vec::new();
+    items.push(menu_item(
+        "track-play-next",
+        "skip-forward",
+        root.tr("下一首播放").to_string(),
+        move |root, cx| root.play_track_next(next_track.clone(), cx),
+        cx,
+    ));
+    items.push(menu_item(
+        "track-move-to-playlist",
+        "list-music",
+        root.tr("移动到歌单").to_string(),
+        move |root, cx| root.open_playlist_picker(picker_track.clone(), cx),
+        cx,
+    ));
+    items.push(menu_item(
+        "track-download-local",
+        "music",
+        root.tr("下载到本地").to_string(),
+        move |root, cx| root.download_track_to_local(download_track.clone(), cx),
+        cx,
+    ));
+    if let Some(index) = queue_index.filter(|_| can_remove) {
+        items.push(menu_item(
+            "queue-remove",
+            "x",
+            root.tr("从队列移除").to_string(),
+            move |root, cx| root.remove_from_queue(index, cx),
+            cx,
+        ));
+    }
 
     gpui::deferred(
         gpui::anchored()
             .snap_to_window()
-            .position(point(menu.position.x, menu.position.y))
+            .position(point(position.x, position.y))
             .child(
                 div()
                     .id("track-menu")
@@ -1058,37 +1138,114 @@ pub fn track_menu(root: &Root, cx: &mut Context<Root>) -> AnyElement {
                             .truncate()
                             .text_size(theme::Text::Tiny.size())
                             .text_color(theme::text_faint())
-                            .child(menu_track.title.clone()),
+                            .child(menu.track.title.clone()),
                     )
-                    .child(
-                        div()
-                            .id("track-play-next")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(theme::space::SM))
-                            .px(px(theme::space::SM))
-                            .py(px(theme::space::XS))
-                            .rounded(px(theme::radius::ROW))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme::surface_hover()))
-                            .text_size(theme::Text::Small.size())
-                            .text_color(theme::text())
-                            .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
-                                root.play_track_next(menu_track.clone(), cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path(icons::path("skip-forward"))
-                                    .size(px(theme::ICON_SM))
-                                    .text_color(theme::text_muted()),
-                            )
-                            .child(root.tr("下一首播放")),
-                    ),
+                    .children(items),
             ),
     )
     .with_priority(2)
     .into_any_element()
+}
+
+/// 「移动到歌单」选择框：列出我的歌单，点选后立刻加入并退出。
+pub fn playlist_picker(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    let Some(picker) = &root.playlist_picker else {
+        return div().into_any_element();
+    };
+    let position = picker.position;
+    let song_title = picker.track.title.clone();
+    let playlists = root.playlists.clone();
+    let loading = root.loading_library;
+
+    let mut body = div()
+        .id("playlist-picker")
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
+        .flex()
+        .flex_col()
+        .gap(px(theme::space::XS))
+        .w(px(220.0))
+        .h(px(360.0))
+        .overflow_y_scroll()
+        .p(px(theme::space::XS))
+        .rounded(px(theme::radius::CARD))
+        .bg(theme::surface_elevated())
+        .border_1()
+        .border_color(theme::border())
+        .shadow_lg()
+        .child(
+            div()
+                .px(px(theme::space::SM))
+                .py(px(theme::space::XS))
+                .text_size(theme::Text::Tiny.size())
+                .text_color(theme::text_faint())
+                .truncate()
+                .child(playlist_picker_title(root, &song_title)),
+        );
+    if playlists.is_empty() {
+        body = body.child(
+            div()
+                .px(px(theme::space::SM))
+                .py(px(theme::space::SM))
+                .text_size(theme::Text::Small.size())
+                .text_color(theme::text_muted())
+                .child(if loading {
+                    root.tr("正在读取歌单…").to_string()
+                } else {
+                    root.tr("还没有歌单").to_string()
+                }),
+        );
+    } else {
+        for (index, playlist) in playlists.iter().enumerate() {
+            let id = playlist.id.clone();
+            let title = playlist.title.clone();
+            body = body.child(
+                div()
+                    .id(("playlist-pick", index))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(theme::space::SM))
+                    .px(px(theme::space::SM))
+                    .py(px(theme::space::XS))
+                    .rounded(px(theme::radius::ROW))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme::surface_hover()))
+                    .text_size(theme::Text::Small.size())
+                    .text_color(theme::text())
+                    .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+                        root.add_track_to_playlist(id.clone(), title.clone(), cx);
+                    }))
+                    .child(
+                        svg()
+                            .path(icons::path("list-music"))
+                            .size(px(theme::ICON_SM))
+                            .text_color(theme::text_muted()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(playlist.title.clone()),
+                    ),
+            );
+        }
+    }
+
+    gpui::deferred(
+        gpui::anchored()
+            .snap_to_window()
+            .position(point(position.x, position.y))
+            .child(body),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
+fn playlist_picker_title(root: &Root, song_title: &str) -> String {
+    root.localized("移动到歌单：{}", &[song_title.to_string()])
 }
 
 /// 二维码点阵 → GPUI 画布（逐格 quad 绘制，比堆几百个 div 轻）。

@@ -194,6 +194,10 @@ pub struct Settings {
     pub play_mode: crate::queue::PlayMode,
     /// 音频磁盘缓存上限（MiB），默认 10 GiB，设置页可调整。
     pub audio_cache_limit_mb: u64,
+    /// 「下载到本地」的目录；空串 = 用默认目录（`<程序目录>/downloads`）。
+    /// 设置页可直接编辑，改完走设置写队列落盘，不影响会话输入。
+    #[serde(default)]
+    pub download_dir: String,
     /// 是否保存搜索框历史；关闭时同时清空已有记录。
     pub search_history_enabled: bool,
     /// 最近搜索词（最近在前，最多 10 条，仅保存在本机）。
@@ -684,6 +688,7 @@ fn sanitize_config_value(value: &mut serde_json::Value) -> Vec<String> {
         "global_shortcut_play_mode",
         "play_mode",
         "quality_source",
+        "download_dir",
         // 环境变量 token 绑定的服务地址（PR #348 四审）：不是凭据，但类型
         // 不对时同样要丢掉，否则整份文件都读不出来（丢 Cookie 与设备身份）。
         "signer_env_url",
@@ -1015,6 +1020,7 @@ impl Default for Settings {
             volume_before_mute: 1.0,
             play_mode: crate::queue::PlayMode::default(),
             audio_cache_limit_mb: crate::cache::DEFAULT_AUDIO_LIMIT_MB,
+            download_dir: String::new(),
             search_history_enabled: true,
             search_history: Vec::new(),
             theme: String::new(),
@@ -1572,6 +1578,16 @@ impl Settings {
                 1.0
             };
         self.audio_cache_limit_mb = self.audio_cache_limit_mb.clamp(1024, 1024 * 1024);
+    }
+
+    /// 「下载到本地」实际落盘目录：设置里没填时用程序目录下的 `downloads`。
+    pub fn resolved_download_dir(&self) -> std::path::PathBuf {
+        let custom = self.download_dir.trim();
+        if custom.is_empty() {
+            crate::paths::root().join("downloads")
+        } else {
+            std::path::PathBuf::from(custom)
+        }
     }
 }
 
@@ -2323,6 +2339,7 @@ impl Settings {
             volume_before_mute: _,
             play_mode: _,
             audio_cache_limit_mb: _,
+            download_dir: _,
             search_history_enabled: _,
             search_history: _,
             theme: _,
@@ -4625,6 +4642,7 @@ mod tests {
             volume_before_mute,
             play_mode,
             audio_cache_limit_mb,
+            download_dir: _,
             search_history_enabled,
             search_history,
             theme,
@@ -4756,6 +4774,7 @@ mod tests {
             changed("global_shortcut_play_mode", |s| {
                 s.global_shortcut_play_mode = format!("{global_shortcut_play_mode}m")
             }),
+            changed("download_dir", |s| s.download_dir = "D:\\Music".into()),
             changed("detailed_logs", |s| {
                 s.detailed_logs = !*detailed_logs;
             }),
