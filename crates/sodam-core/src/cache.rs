@@ -1788,17 +1788,132 @@ pub(crate) fn decode_track_id(encoded: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| encoded.to_string())
 }
 
+/// 清洗放进缓存文件名的歌曲名：去掉路径分隔、通配符、控制字符与方括号，
+/// 折叠空白并按字符限长，避免不同系统落盘失败或文件名过长。
+pub fn sanitize_cache_title(title: &str) -> String {
+    const MAX_CHARS: usize = 60;
+    let cleaned: String = title
+        .chars()
+        .filter(|ch| {
+            !matches!(
+                ch,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '【' | '】'
+            ) && !ch.is_control()
+        })
+        .take(MAX_CHARS)
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        "未命名".to_string()
+    } else {
+        collapsed
+    }
+}
+
+/// 音频缓存主文件名 stem：`【{歌曲名}】{编码曲目ID}-{档位标签}`。
+/// 尾部保留 ID 与档位，既能直接在文件夹里认出歌名，又不会因重名歌曲互相覆盖。
+pub fn audio_cache_stem(title: &str, track_id: &str, quality_tag: &str) -> String {
+    format!(
+        "【{}】{}-{}",
+        sanitize_cache_title(title),
+        encode_track_id(track_id),
+        quality_tag
+    )
+}
+
+/// 音频缓存主文件路径（边车只需把扩展名换成 `.quality`）。
+pub fn audio_cache_path(dir: &Path, title: &str, track_id: &str, quality_tag: &str) -> PathBuf {
+    dir.join(format!(
+        "{}.m4a",
+        audio_cache_stem(title, track_id, quality_tag)
+    ))
+}
+
 /// 解析音频缓存主文件名 stem，分离出 `(track_id, quality_tag)`。
-/// 文件名格式形如 `{track_id}-{quality_tag}`（如 `7427204361343191057-auto`）。
+/// 新格式形如 `【歌曲名】{track_id}-{quality_tag}`，旧格式形如 `{track_id}-{quality_tag}`。
 ///
 /// id 一侧是转义过的，这里顺手反解，返回的 track_id 就是能直接拿去拼路径的原始 id。
-/// 转义后的 id 不含 `-`（连字符会写成 `_2d`），所以按第一个 `-` 切分不会切错位置。
+/// 转义后的 id 不含 `-`（连字符会写成 `_2d`），所以从 `】` 之后按第一个 `-` 切分不会切错位置，
+/// 档位标签自己带连字符（如 `hi-res`）也能完整读回。
 pub fn parse_audio_cache_stem(stem: &str) -> Option<(String, String)> {
-    let (track_id, tag) = stem.split_once('-')?;
+    let body = match stem.strip_prefix('【') {
+        Some(rest) => rest.split_once('】')?.1,
+        None => stem,
+    };
+    let (track_id, tag) = body.split_once('-')?;
     if track_id.is_empty() || tag.is_empty() {
         return None;
     }
     Some((decode_track_id(track_id), tag.to_string()))
+}
+
+/// `(缓存目录, 曲目 ID, 档位标签)` → 实际主文件路径。
+/// 文件名带了歌名，歌名变化时路径不再固定，靠这份索引按 ID 反查。
+type AudioIndex = HashMap<(PathBuf, String, String), PathBuf>;
+static AUDIO_INDEX: OnceLock<Mutex<AudioIndex>> = OnceLock::new();
+
+fn audio_index() -> &'static Mutex<AudioIndex> {
+    AUDIO_INDEX.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 重扫音频缓存目录，重建该目录的索引。缓存被外部删除或改名后调用。
+pub fn refresh_audio_index(dir: &Path) {
+    let mut index = audio_index().lock().unwrap_or_else(|err| err.into_inner());
+    index.retain(|(root, _, _), _| root.as_path() != dir);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("m4a") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if let Some((track_id, tag)) = parse_audio_cache_stem(stem) {
+            index.insert((dir.to_path_buf(), track_id, tag), path);
+        }
+    }
+}
+
+/// 只读当前索引，不扫盘。
+pub fn lookup_audio_cache_path(dir: &Path, track_id: &str, tag: &str) -> Option<PathBuf> {
+    audio_index()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .get(&(dir.to_path_buf(), track_id.to_string(), tag.to_string()))
+        .cloned()
+}
+
+/// 按 `(曲目 ID, 档位标签)` 找主文件；索引没命中或文件已不在时扫盘补一次。
+pub fn find_audio_cache_path(dir: &Path, track_id: &str, tag: &str) -> Option<PathBuf> {
+    let cached = lookup_audio_cache_path(dir, track_id, tag);
+    if cached.as_ref().is_some_and(|path| path.is_file()) {
+        return cached;
+    }
+    refresh_audio_index(dir);
+    lookup_audio_cache_path(dir, track_id, tag)
+}
+
+/// 下载或替换成功后登记新路径，同时顶掉同 `(ID, 档位)` 的旧条目。
+pub fn register_audio_cache_path(dir: &Path, track_id: &str, tag: &str, path: PathBuf) {
+    let mut index = audio_index().lock().unwrap_or_else(|err| err.into_inner());
+    index.retain(|(root, id, found_tag), _| {
+        root.as_path() != dir || id != track_id || found_tag != tag
+    });
+    index.insert(
+        (dir.to_path_buf(), track_id.to_string(), tag.to_string()),
+        path,
+    );
+}
+
+/// 删掉旧名文件后清掉索引里的对应条目。
+pub fn forget_audio_cache_path(dir: &Path, track_id: &str, tag: &str) {
+    audio_index()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .remove(&(dir.to_path_buf(), track_id.to_string(), tag.to_string()));
 }
 
 /// 解析 sidecar `{档位}\t{字节}\t{0|1}\t{档位分数}\t{已探测目标档位}\t{探测时间}\t{补整曲尝试时间}\t{未知档探测目标}\t{探测时间}\t{账号范围}`，
@@ -3643,6 +3758,27 @@ mod tests {
             Some(("7427204361343191057".to_string(), "auto".to_string()))
         );
         assert_eq!(parse_audio_cache_stem("invalid"), None);
+    }
+
+    #[test]
+    fn titled_audio_cache_stem_round_trips_and_sanitizes() {
+        let stem = audio_cache_stem("晴天 / Live: 2024?", "a-b", "hi-res");
+        assert_eq!(stem, "【晴天 Live 2024】a_2db-hi-res");
+        assert_eq!(
+            parse_audio_cache_stem(&stem),
+            Some(("a-b".to_string(), "hi-res".to_string()))
+        );
+        assert_eq!(
+            parse_audio_cache_stem(&audio_cache_stem("【老歌】", "123", "auto")),
+            Some(("123".to_string(), "auto".to_string()))
+        );
+        assert_eq!(sanitize_cache_title("  \n\t "), "未命名");
+        assert_eq!(
+            sanitize_cache_title("abcdefghij").chars().count(),
+            10,
+            "短歌名不应被截断"
+        );
+        assert_eq!(sanitize_cache_title(&"歌".repeat(80)).chars().count(), 60);
     }
 
     /// 编码必须单射：两个不同 id 压成同一个文件名，两首歌就共用一份缓存，

@@ -302,6 +302,20 @@ impl Language {
             "加载更多探索歌单（当前 {} 张）" => "Load More Playlists ({} loaded)",
             "会话 {}…" => "Session {}…",
             "下一首播放" => "Play Next",
+            "移动到歌单" => "Move to Playlist",
+            "下载到本地" => "Download to Local",
+            "移动到歌单：{}" => "Move to Playlist: {}",
+            "需要先登录才能移动到歌单" => "Sign in first to add songs to a playlist",
+            "已将「{}」加入歌单「{}」" => "Added \"{}\" to playlist \"{}\"",
+            "已下载到：{}" => "Downloaded to: {}",
+            "下载「{}」失败：{}" => "Failed to download \"{}\": {}",
+            "只拿到试听片段，未能下载整曲（请检查登录与签名服务）" => {
+                "Only a preview was available; the full track could not be downloaded (check sign-in and the signing service)"
+            }
+            "下载到本地的目录（留空则保存在程序目录的 downloads）" => {
+                "Directory for local downloads (leave blank to use the app's downloads folder)"
+            }
+            "例如 D:\\Music" => "e.g. D:\\Music",
             "关闭" => "Close",
             // 签名服务面板（#321）：文案克制，延续减负风格；token 不出现在任何文案里。
             "测速" => "Test",

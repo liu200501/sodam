@@ -369,8 +369,15 @@ impl QueueOrigin {
     }
 }
 
-/// 歌曲右键菜单状态：目标曲目与弹出位置。
-pub struct TrackMenu {
+/// 歌曲右键菜单状态：目标曲目、弹出位置，以及是否由播放队列行点开。
+pub struct SongMenu {
+    pub track: TrackItem,
+    pub position: gpui::Point<gpui::Pixels>,
+    pub queue_index: Option<usize>,
+}
+
+/// 「移动到歌单」选择框状态：待加入的曲目与弹出位置。
+pub struct PlaylistPicker {
     pub track: TrackItem,
     pub position: gpui::Point<gpui::Pixels>,
 }
@@ -722,12 +729,12 @@ pub struct Root {
     pub(crate) tray_available: Arc<AtomicBool>,
     /// 关窗询问弹窗；`Some` 表示正弹着。
     pub(crate) close_prompt: Option<ClosePrompt>,
-    /// 队列右键菜单：被点中的行下标与鼠标位置。
-    pub queue_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
+    /// 统一的歌曲右键菜单：曲目、位置，以及队列行下标（仅队列行有值）。
+    pub song_menu: Option<SongMenu>,
+    /// 「移动到歌单」选择框；`Some` 表示正弹着。
+    pub playlist_picker: Option<PlaylistPicker>,
     /// 音质菜单锚点：播放条徽章被点中时的鼠标位置（`None` = 菜单关着）。
     pub quality_menu: Option<gpui::Point<gpui::Pixels>>,
-    /// 搜索/歌单/我喜欢等歌曲行右键菜单。
-    pub track_menu: Option<TrackMenu>,
     /// 播放请求序号：每次 start_track +1。
     ///
     /// 作用：加载是异步的（下载 + 解密），如果用户在 A 加载途中换了 B，
@@ -864,6 +871,11 @@ pub struct Root {
     pub signer_token_field: TextField,
     pub(crate) signer_token_focus: gpui::FocusHandle,
     pub(crate) signer_token_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 「下载到本地」目录输入框（与签名服务表单共用同一套 IME/按键分发）。
+    pub download_dir_field: TextField,
+    pub(crate) download_dir_focus: gpui::FocusHandle,
+    pub(crate) download_dir_bounds:
         std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// 各列表当前渲染的行数（点「显示更多」时递增）。
     /// 扫码登录状态与轮询中的 token。
@@ -1023,6 +1035,8 @@ impl Root {
 
         let logged_in = !settings.cookie.trim().is_empty();
         let play_reporter = PlayReporter::new(settings.clone());
+        let mut download_dir_field = TextField::default();
+        download_dir_field.set_text(settings.download_dir.clone());
         let config_reload = {
             let mut tracker = sodam_core::config_watch::ReloadTracker::new();
             // 以读盘前的文件状态作基线：之后的隔离 / 回写不算外部改动，
@@ -1063,9 +1077,9 @@ impl Root {
             // ksni 注册到 watcher 后会回调 watcher_online 打开它。
             tray_available: Arc::new(AtomicBool::new(!cfg!(target_os = "linux"))),
             close_prompt: None,
-            queue_menu: None,
+            song_menu: None,
+            playlist_picker: None,
             quality_menu: None,
-            track_menu: None,
             play_seq: 0,
             playback_error: None,
             consecutive_failures: 0,
@@ -1248,6 +1262,9 @@ impl Root {
             signer_token_field: TextField::default(),
             signer_token_focus: cx.focus_handle(),
             signer_token_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            download_dir_field,
+            download_dir_focus: cx.focus_handle(),
+            download_dir_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             login: LoginState::Idle,
             account: None,
             engine,
@@ -1788,15 +1805,16 @@ impl Root {
 
 /// gpui 的输入协议桥：把平台的 UTF-16 区间换算交给 [`TextField`]，
 /// 这里只留「平台说了什么」→「状态怎么变」这一层，外加焦点门禁。
-/// 正在接受键盘输入的输入框（#321）：搜索框，或签名服务表单的两个输入之一。
+/// 正在接受键盘输入的输入框（#321）：搜索框、签名服务表单与设置页下载目录。
 ///
-/// 三者共用同一套按键动作（`app_text` 的 text_*）与 IME 通道；动作里按焦点
+/// 它们共用同一套按键动作（`app_text` 的 text_*）与 IME 通道；动作里按焦点
 /// 分发到具体字段，新增输入框时在这里登记即可，不必再复制一套按键处理。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputSlot {
     Search,
     SignerUrl,
     SignerToken,
+    DownloadDir,
 }
 
 impl Root {
@@ -1808,6 +1826,8 @@ impl Root {
             Some(InputSlot::SignerUrl)
         } else if self.signer_token_focus.is_focused(window) {
             Some(InputSlot::SignerToken)
+        } else if self.download_dir_focus.is_focused(window) {
+            Some(InputSlot::DownloadDir)
         } else {
             None
         }
@@ -1819,7 +1839,37 @@ impl Root {
             Some(InputSlot::Search) => Some(&mut self.search_field),
             Some(InputSlot::SignerUrl) => Some(&mut self.signer_url_field),
             Some(InputSlot::SignerToken) => Some(&mut self.signer_token_field),
+            Some(InputSlot::DownloadDir) => Some(&mut self.download_dir_field),
             None => None,
+        }
+    }
+
+    /// 设置页输入框按槽位取焦点句柄与文本状态。
+    pub(crate) fn settings_focus_handle(&self, slot: InputSlot) -> &gpui::FocusHandle {
+        match slot {
+            InputSlot::SignerUrl => &self.signer_url_focus,
+            InputSlot::SignerToken => &self.signer_token_focus,
+            InputSlot::DownloadDir => &self.download_dir_focus,
+            InputSlot::Search => &self.search_focus,
+        }
+    }
+
+    pub(crate) fn settings_text_field(&mut self, slot: InputSlot) -> &mut TextField {
+        match slot {
+            InputSlot::SignerUrl => &mut self.signer_url_field,
+            InputSlot::SignerToken => &mut self.signer_token_field,
+            InputSlot::DownloadDir => &mut self.download_dir_field,
+            InputSlot::Search => &mut self.search_field,
+        }
+    }
+
+    /// 下载目录输入框每次改动后同步进配置并排进后台写队列。
+    pub(crate) fn sync_download_dir_field(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.focused_input_slot(window) == Some(InputSlot::DownloadDir) {
+            let dir = self.download_dir_field.text().to_string();
+            if self.settings.download_dir != dir {
+                self.set_download_dir(dir, cx);
+            }
         }
     }
 
@@ -1888,6 +1938,10 @@ impl EntityInputHandler for Root {
                 .signer_token_field
                 .marked()
                 .map(|range| self.signer_token_field.utf16_range_from_byte(range)),
+            crate::app::InputSlot::DownloadDir => self
+                .download_dir_field
+                .marked()
+                .map(|range| self.download_dir_field.utf16_range_from_byte(range)),
         }
     }
 
@@ -1921,6 +1975,7 @@ impl EntityInputHandler for Root {
         if search_slot {
             self.search_fit_caret_in_view(window);
         }
+        self.sync_download_dir_field(window, cx);
         cx.notify();
     }
 
@@ -1944,6 +1999,7 @@ impl EntityInputHandler for Root {
         if search_slot {
             self.search_fit_caret_in_view(window);
         }
+        self.sync_download_dir_field(window, cx);
         cx.notify();
     }
 
@@ -1972,6 +2028,7 @@ impl EntityInputHandler for Root {
         let bounds = match slot {
             crate::app::InputSlot::SignerUrl => self.signer_url_bounds.get(),
             crate::app::InputSlot::SignerToken => self.signer_token_bounds.get(),
+            crate::app::InputSlot::DownloadDir => self.download_dir_bounds.get(),
             crate::app::InputSlot::Search => unreachable!("上一分支已返回"),
         }
         .unwrap_or(element_bounds);
@@ -2005,6 +2062,10 @@ impl EntityInputHandler for Root {
             crate::app::InputSlot::SignerToken => Some(
                 self.signer_token_field
                     .byte_to_utf16(self.signer_token_field.len()),
+            ),
+            crate::app::InputSlot::DownloadDir => Some(
+                self.download_dir_field
+                    .byte_to_utf16(self.download_dir_field.len()),
             ),
         }
     }
@@ -2060,7 +2121,7 @@ impl Root {
     /// 是否有弹层开着（右键菜单或档位菜单）。遮罩与关闭逻辑只看这一处，
     /// 加第四个菜单时不必再改两个地方。
     pub(crate) fn any_menu_open(&self) -> bool {
-        self.queue_menu.is_some() || self.track_menu.is_some() || self.quality_menu.is_some()
+        self.song_menu.is_some() || self.playlist_picker.is_some() || self.quality_menu.is_some()
     }
 
     /// 普通操作反馈：只进入底部状态行，不触发全局 message。
@@ -2723,8 +2784,11 @@ impl Render for Root {
             .when(own_titlebar, |this| {
                 this.child(ui::titlebar::render(window, &titlebar_anchor))
             })
-            .when(self.track_menu.is_some(), |this| {
-                this.child(crate::views::track_menu(self, cx))
+            .when(self.song_menu.is_some(), |this| {
+                this.child(crate::views::song_menu(self, cx))
+            })
+            .when(self.playlist_picker.is_some(), |this| {
+                this.child(crate::views::playlist_picker(self, cx))
             })
             .when_some(self.quality_menu, |this, position| {
                 this.child(ui::player_bar::quality_menu(self, cx, position))
@@ -2753,8 +2817,8 @@ impl Render for Root {
                                 gpui::MouseButton::Left,
                                 cx.listener(|root, _event, _window, cx| {
                                     if root.any_menu_open() {
-                                        root.queue_menu = None;
-                                        root.track_menu = None;
+                                        root.song_menu = None;
+                                        root.playlist_picker = None;
                                         root.quality_menu = None;
                                         cx.notify();
                                     }

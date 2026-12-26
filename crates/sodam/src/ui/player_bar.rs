@@ -442,6 +442,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         sodam_core::quality::visible_tier_mismatch(&intent, snapshot.quality_rank).is_some();
     let title_link_track = track.as_ref().cloned();
     let artist_link_track = track.as_ref().cloned();
+    let menu_track = track.clone();
     let volume = root.settings.volume;
     let liked = track
         .as_ref()
@@ -462,7 +463,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
         .bg(theme::bg())
         .border_t_1()
         .border_color(theme::border())
-        // 左：封面 + 标题/歌手/进度文案
+        // 左：封面 + 标题/歌手/进度文案；右键当前歌曲也弹统一菜单
         .child(
             div()
                 .flex()
@@ -472,6 +473,22 @@ pub fn render(root: &Root, cx: &mut Context<Root>) -> impl IntoElement {
                 .w(px(280.0))
                 .min_w(px(200.0))
                 .flex_shrink(1.0)
+                .on_mouse_down(MouseButton::Right, {
+                    let entity = cx.entity();
+                    move |event: &MouseDownEvent, _window, cx: &mut gpui::App| {
+                        if let Some(track) = menu_track.clone() {
+                            entity.update(cx, |root, cx| {
+                                root.playlist_picker = None;
+                                root.song_menu = Some(crate::app::SongMenu {
+                                    track,
+                                    position: event.position,
+                                    queue_index: None,
+                                });
+                                cx.notify();
+                            });
+                        }
+                    }
+                })
                 .child(
                     div()
                         .id("now-playing-cover")
@@ -963,7 +980,7 @@ fn queue_drawer_inner(
                                 let entity = entity.clone();
                                 move |_event: &ClickEvent, _window, cx: &mut gpui::App| {
                                     entity.update(cx, |root, cx| {
-                                        root.queue_menu = None;
+                                        root.song_menu = None;
                                         root.jump_in_queue(index, cx);
                                         cx.notify();
                                     });
@@ -971,19 +988,15 @@ fn queue_drawer_inner(
                             })
                             .on_mouse_down(MouseButton::Right, {
                                 let entity = entity.clone();
-                                let track_id = track.id.clone();
+                                let menu_track = track.clone();
                                 move |event: &MouseDownEvent, _window, cx: &mut gpui::App| {
-                                    let position = event.position;
                                     entity.update(cx, |root, cx| {
-                                        // 正在播放的曲目不弹菜单：它不能从队列移除
-                                        // （还挂在引擎上），也不需要「下一首播放」自己。
-                                        // 除了当前下标，还要拦「引擎仍在播但下标已跳走」
-                                        // 的 pending 窗口（收尾瞬间切歌）。
-                                        let engine_id = root.engine.snapshot().track_id;
-                                        if playing || track_id == engine_id {
-                                            return;
-                                        }
-                                        root.queue_menu = Some((index, position));
+                                        root.playlist_picker = None;
+                                        root.song_menu = Some(crate::app::SongMenu {
+                                            track: menu_track.clone(),
+                                            position: event.position,
+                                            queue_index: Some(index),
+                                        });
                                         cx.notify();
                                     });
                                 }
@@ -1093,12 +1106,6 @@ fn queue_drawer_inner(
         }),
     );
 
-    let menu_tracks = root.queue_cache.1.clone();
-    let menu = root.queue_menu.and_then(|(index, position)| {
-        let track = menu_tracks.get(index)?.clone();
-        Some((index, position, track))
-    });
-
     div()
         .relative()
         .flex()
@@ -1156,69 +1163,7 @@ fn queue_drawer_inner(
                 ),
         )
         .child(list)
-        .when_some(menu, |this, (index, position, track)| {
-            this.child(
-                gpui::deferred(
-                    gpui::anchored()
-                        .snap_to_window()
-                        .position(gpui::point(position.x, position.y))
-                        .child(
-                            div()
-                                .id("queue-menu")
-                                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                                    // 菜单内的点击不要穿透到下层行（否则会触发切歌）
-                                    cx.stop_propagation();
-                                })
-                                .flex()
-                                .flex_col()
-                                .w(px(180.0))
-                                .p(px(theme::space::XS))
-                                .rounded(px(theme::radius::CARD))
-                                .bg(theme::surface_elevated())
-                                .border_1()
-                                .border_color(theme::border())
-                                .shadow_lg()
-                                .child(
-                                    div()
-                                        .px(px(theme::space::SM))
-                                        .py(px(theme::space::XS))
-                                        .truncate()
-                                        .text_size(theme::Text::Tiny.size())
-                                        .text_color(theme::text_faint())
-                                        .child(track.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .id("queue-remove")
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(theme::space::SM))
-                                        .px(px(theme::space::SM))
-                                        .py(px(theme::space::XS))
-                                        .rounded(px(theme::radius::ROW))
-                                        .cursor_pointer()
-                                        .hover(|style| style.bg(theme::surface_hover()))
-                                        .text_size(theme::Text::Small.size())
-                                        .text_color(theme::text())
-                                        .on_click(cx.listener(
-                                            move |root, _event: &ClickEvent, _window, cx| {
-                                                root.remove_from_queue(index, cx);
-                                            },
-                                        ))
-                                        .child(
-                                            svg()
-                                                .path(icons::path("x"))
-                                                .size(px(theme::ICON_SM))
-                                                .text_color(theme::text_muted()),
-                                        )
-                                        .child(root.tr("从队列移除")),
-                                ),
-                        ),
-                )
-                .with_priority(2),
-            )
-        })
+        .into_any_element()
 }
 
 #[cfg(test)]

@@ -26,6 +26,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
             }
             rust_files(&path, out);
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+            if path.file_name().and_then(|name| name.to_str()) == Some("build.rs") {
+                continue;
+            }
             out.push(path);
         }
     }

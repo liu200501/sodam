@@ -1314,6 +1314,23 @@ pub(crate) fn settings_view(
                     div()
                         .text_size(theme::Text::Small.size())
                         .text_color(theme::text_muted())
+                        .child(root.tr("下载到本地的目录（留空则保存在程序目录的 downloads）")),
+                )
+                .child(settings_input_box(
+                    "download-dir-input",
+                    root.tr("例如 D:\\Music").to_string(),
+                    &root.download_dir_field,
+                    &root.download_dir_focus,
+                    crate::app::InputSlot::DownloadDir,
+                    &root.download_dir_bounds,
+                    false,
+                    window,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .text_size(theme::Text::Small.size())
+                        .text_color(theme::text_muted())
                         .child(cache_usage_line(root.language, usage)),
                 )
                 .children(usage_hint.map(cache_hint_line))
@@ -2285,21 +2302,23 @@ fn signers_panel(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> An
 
     panel = panel
         .child(row_note(root.tr("内置公共签名服务不可删除").to_string()))
-        .child(signer_input_box(
+        .child(settings_input_box(
             "signer-url-input",
             root.tr("服务地址").to_string(),
             &root.signer_url_field,
             &root.signer_url_focus,
+            crate::app::InputSlot::SignerUrl,
             &root.signer_url_bounds,
             false,
             window,
             cx,
         ))
-        .child(signer_input_box(
+        .child(settings_input_box(
             "signer-token-input",
             root.tr("Token（可选，只存本机配置）").to_string(),
             &root.signer_token_field,
             &root.signer_token_focus,
+            crate::app::InputSlot::SignerToken,
             &root.signer_token_bounds,
             true,
             window,
@@ -2340,11 +2359,12 @@ fn signers_panel(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> An
 /// 下标测量绘制（见 `masked_display_index`）；文本超宽时带水平滚动偏移，尾部与
 /// 光标保持可见；提交时才读出真实值写入本地配置。
 #[allow(clippy::too_many_arguments)]
-fn signer_input_box(
+fn settings_input_box(
     id: &'static str,
     placeholder: String,
     field: &TextField,
     focus: &gpui::FocusHandle,
+    slot: crate::app::InputSlot,
     bounds_cell: &std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     mask: bool,
     window: &Window,
@@ -2451,19 +2471,11 @@ fn signer_input_box(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |root, _event: &MouseDownEvent, window, cx| {
-                let focus_handle = if mask {
-                    &root.signer_token_focus
-                } else {
-                    &root.signer_url_focus
-                };
-                window.focus(focus_handle, cx);
-                // 简化交互：点击聚焦并把光标放到末尾（URL / token 都是整段输入）。
-                if mask {
-                    root.signer_token_field
-                        .set_caret(root.signer_token_field.len());
-                } else {
-                    root.signer_url_field.set_caret(root.signer_url_field.len());
-                }
+                let focus_handle = root.settings_focus_handle(slot).clone();
+                window.focus(&focus_handle, cx);
+                // 简化交互：点击聚焦并把光标放到末尾（整段路径/地址输入）。
+                let field = root.settings_text_field(slot);
+                field.set_caret(field.len());
                 cx.notify();
             }),
         )

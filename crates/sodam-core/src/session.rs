@@ -425,11 +425,11 @@ struct CachedInfo {
 }
 
 impl Session {
-    /// 当前音质**意图**对应的缓存标签。
+    /// 当前音质**意图**对应的缓存标签（「下载到本地」也用它拼可读文件名）。
     ///
     /// 缓存按意图命名，所以「自动」下同一首歌始终命中同一个文件：
     /// 权益升级后仍会先播到非会员时期缓存下来的档位，直到清空缓存或换意图。
-    fn quality_tag(&self) -> String {
+    pub fn quality_tag(&self) -> String {
         self.inputs.quality_intent().cache_tag()
     }
 
@@ -439,14 +439,24 @@ impl Session {
     /// 实际档位缺失时视为未知，不据此标记降档；确认探测、试听补整曲和未知档探测各自记账，
     /// 不能互相冒充。更早把试听拼在档位里的格式仍能读回。
     fn cached_info(&self, track_id: &str) -> Option<CachedInfo> {
-        let safe_id = encode_track_id(track_id);
-        let path = crate::audio::cache_dir().join(format!("{safe_id}-{}.m4a", self.quality_tag()));
-        let actual = std::fs::metadata(&path).ok()?.len();
+        let tag = self.quality_tag();
+        let dir = crate::audio::cache_dir();
+        let path = crate::cache::find_audio_cache_path(&dir, track_id, &tag)?;
+        if let Some(info) = Self::read_cached_info(&path) {
+            return Some(info);
+        }
+        // 索引可能指向已被淘汰/清掉的旧名文件：重扫一次再找。
+        crate::cache::refresh_audio_index(&dir);
+        let path = crate::cache::lookup_audio_cache_path(&dir, track_id, &tag)?;
+        Self::read_cached_info(&path)
+    }
+
+    fn read_cached_info(path: &std::path::Path) -> Option<CachedInfo> {
+        let actual = std::fs::metadata(path).ok()?.len();
         if actual == 0 {
             return None;
         }
-        let quality_path =
-            crate::audio::cache_dir().join(format!("{safe_id}-{}.quality", self.quality_tag()));
+        let quality_path = path.with_extension("quality");
         let text = std::fs::read_to_string(&quality_path).ok()?;
         let meta = crate::cache::parse_sidecar(&text, actual)?;
         let now = crate::cache::now_epoch_secs();
@@ -454,7 +464,7 @@ impl Session {
         let unknown_probe = meta.fresh_unknown_probe(now);
         let preview_retry_blocked = meta.fresh_preview_attempt_at(now).is_some();
         Some(CachedInfo {
-            path,
+            path: path.to_path_buf(),
             quality: meta.quality,
             preview: meta.preview,
             quality_rank: meta.actual_rank,
@@ -465,10 +475,8 @@ impl Session {
     }
 
     pub fn cached_track(&self, track_id: &str) -> Option<CachedTrack> {
-        let safe_id = encode_track_id(track_id);
-        let path = crate::audio::cache_dir().join(format!("{safe_id}-{}.m4a", self.quality_tag()));
-        let lease = crate::cache::CacheLease::acquire(&path);
         let info = self.cached_info(track_id)?;
+        let lease = crate::cache::CacheLease::acquire(&info.path);
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .open(&info.path)
@@ -1210,13 +1218,16 @@ impl Session {
                 format!("{}: {err}", dir.display()),
             )
         })?;
-        // 缓存文件名带音质档位：切换音质后自然 miss，重新拉对应档位的流
+        // 缓存文件名带歌名 + 音质档位：切换音质后自然 miss，重新拉对应档位的流
         //（正在播放的那首不受影响，因为它已经装载进引擎了）。
         let tag = self.quality_tag();
-        let safe_id = encode_track_id(&track.id);
-        let path = dir.join(format!("{safe_id}-{tag}.m4a"));
+        let path = crate::cache::audio_cache_path(&dir, &track.title, &track.id, &tag);
         // sidecar 记录「音质标签 + 实际字节数 + 是否试听」，用于命中时的大小校验。
-        let quality_path = dir.join(format!("{safe_id}-{tag}.quality"));
+        let quality_path = path.with_extension("quality");
+        // 同 (id, tag) 但文件名不同的旧缓存（旧命名或歌名改过）：下载成功后清掉，
+        // 避免盘上留两份同一首歌。
+        let stale = crate::cache::find_audio_cache_path(&dir, &track.id, &tag)
+            .filter(|found| found != &path);
         // 快速路径：若当前已有有效缓存命中，直接返回，无需排队等待锁
         if let Some(cached) = self.cached_track(&track.id) {
             return Ok(cached);
@@ -1227,8 +1238,16 @@ impl Session {
             return Ok(cached);
         }
         // 记账用：这次替换前旧文件有多大。替换之后就量不到了。
-        let old_audio_bytes = crate::cache::file_len(&path);
-        let old_sidecar_bytes = crate::cache::file_len(&quality_path);
+        let old_audio_bytes = crate::cache::file_len(&path)
+            + stale
+                .as_ref()
+                .map(|found| crate::cache::file_len(found))
+                .unwrap_or(0);
+        let old_sidecar_bytes = crate::cache::file_len(&quality_path)
+            + stale
+                .as_ref()
+                .map(|found| crate::cache::file_len(&found.with_extension("quality")))
+                .unwrap_or(0);
         let intent = self.inputs.quality_intent();
         let target_rank = crate::quality::target_rank(&intent, account_is_vip);
         let can_record_check = crate::quality::can_record_unavailable(target_rank, account_is_vip);
@@ -1331,6 +1350,11 @@ impl Session {
             )
         })?;
         staging.land(written, sidecar_bytes, replaced);
+        if let Some(stale) = stale {
+            let _ = std::fs::remove_file(&stale);
+            let _ = std::fs::remove_file(stale.with_extension("quality"));
+        }
+        crate::cache::register_audio_cache_path(&dir, &track.id, &tag, path.clone());
         // 无损整曲下载 + 解密会在内存里同时持有加密数据、明文、mdat 多份缓冲，
         // 结束后把已释放的页归还系统，避免 macOS malloc 保留导致 RSS 长期虚高。
         crate::mem::release_malloc_pressure();
@@ -1370,8 +1394,8 @@ impl Session {
         let dir = crate::audio::cache_dir();
         let tag = self.quality_tag();
         let safe_id = encode_track_id(&track.id);
-        let path = dir.join(format!("{safe_id}-{tag}.m4a"));
-        let quality_path = dir.join(format!("{safe_id}-{tag}.quality"));
+        // 升级锁按稳定 ID 命名，不随歌名或文件名格式变化。
+        let lock_path = dir.join(format!("{safe_id}-{tag}.upgrade-lock"));
 
         // 若本地缓存原本就不存在，拒绝升级（升级只针对已有缓存曲目）
         let current = match self.cached_track(&track.id) {
@@ -1385,6 +1409,9 @@ impl Session {
                 ));
             }
         };
+        // 升级就地替换当前缓存文件（兼容旧命名，不必为了升级重下一遍）。
+        let path = current.path.clone();
+        let quality_path = path.with_extension("quality");
 
         let default_intent = self.inputs.quality_intent();
         let intent = target_intent.unwrap_or(&default_intent);
@@ -1405,7 +1432,7 @@ impl Session {
 
         // 串行化升级操作并获取租约：
         // 升级使用独立锁，不与普通点播播放竞争同把锁，确保升级进行中同一曲目重播秒开
-        let upgrade_lock = crate::cache::download_lock(&path.with_extension("upgrade-lock"));
+        let upgrade_lock = crate::cache::download_lock(&lock_path);
         let _writer = upgrade_lock.lock().unwrap_or_else(|err| err.into_inner());
 
         // 获取锁后重读当前缓存，防止并发升级已将其提升
