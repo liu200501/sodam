@@ -1,22 +1,21 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 # 这个工作流只读仓库、只跑检查：给最小权限，别让任何 job 拿到写权限。
 permissions:
   contents: read
 
 jobs:
-  # 只测 Windows x64（AMD64）：本地不编译，编译与测试统一交给远端 CI。
+  # 只测 Windows x64（AMD64）：不随 push / PR 自动触发，只由 AI 手动在 main 上触发。
   test-windows:
     name: Windows x64
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -32,6 +31,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy,rustfmt
+
+      # 缓存 cargo 依赖与 target：key 不带分支名，失败也保存，公共 restore-keys 兜底。
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64-test
+          workspaces: ". -> target"
+          cache-on-failure: true
 
       - name: Format
         run: cargo fmt --all -- --check

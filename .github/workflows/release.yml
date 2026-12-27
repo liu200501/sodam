@@ -1,13 +1,14 @@
 name: Release packages
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: '可选：必须与 Version.json 的 v<version> 一致，留空自动取'
+        description: '发布 tag，默认 v<Version.json 版本>，如 v1.2.0 或 v1.2.0-re1'
+        required: false
+        type: string
+      release_title:
+        description: 'Release 标题，留空默认跟随 tag'
         required: false
         type: string
 
@@ -15,17 +16,20 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event_name == 'push' && github.ref_name || inputs.release_tag || github.run_id }}
+  group: release-${{ inputs.release_tag || github.run_id }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+  RELEASE_TAG: ${{ inputs.release_tag }}
+  RELEASE_TITLE: ${{ inputs.release_title }}
 
 jobs:
-  # 只构建 Windows x64（AMD64）：本地不编译，构建与测试统一交给远端 Windows CI。
+  # 只构建 Windows x64（AMD64）：仅手动触发，只产出便携版 zip。
   windows-package:
     name: Windows x64 portable
     runs-on: windows-2022
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +41,13 @@ jobs:
 
       # Windows runner 自带 VS Build Tools。
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64-release
+          workspaces: ". -> target"
+          cache-on-failure: true
 
       - name: Build release binary
         run: cargo build --release --locked --workspace
@@ -75,11 +86,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # 附注 tag 的消息就是本次发布的更新说明（changelog 写在 `git tag -a` 里）
-      - name: Checkout for tag message
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
       - name: Load version
         shell: pwsh
@@ -87,43 +94,52 @@ jobs:
           $version = & .\scripts\version.ps1
           "SODAM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Normalize release tag
+      - name: Normalize release tag and title
         shell: pwsh
         run: |
           $version = $env:SODAM_VERSION.Trim()
           if (-not $version) { throw "SODAM_VERSION 为空：Version.json 未正确加载" }
-          $tag = "v$version"
-          if ($env:RELEASE_TAG -and $env:RELEASE_TAG.Trim()) {
-            $requested = $env:RELEASE_TAG.Trim()
-            if (-not $requested.StartsWith('v')) { $requested = "v$requested" }
-            if ($requested -ne $tag) {
-              throw "release tag $requested 与 Version.json 的 $version 不一致"
-            }
+          $tag = if ($env:RELEASE_TAG -and $env:RELEASE_TAG.Trim()) { $env:RELEASE_TAG.Trim() } else { "v$version" }
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          $base = "v$version"
+          if ($tag -ne $base -and -not $tag.StartsWith("$base-")) {
+            throw "release tag $tag 与 Version.json 的版本 $version 不一致"
           }
+          $title = if ($env:RELEASE_TITLE -and $env:RELEASE_TITLE.Trim()) { $env:RELEASE_TITLE.Trim() } else { $tag }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TITLE=$title" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Fetch tag object
-        continue-on-error: true
+      - name: Read update report
+        id: report
         shell: pwsh
         run: |
-          $tag = $env:RELEASE_TAG
-          git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}" --no-tags
-
-      - name: Read changelog from tag message
-        id: tagnotes
-        shell: pwsh
-        run: |
-          $tag = $env:RELEASE_TAG
-          $notes = git tag -l --format='%(contents)' $tag
-          if ([string]::IsNullOrWhiteSpace($notes)) {
-            $notes = "（本次发布未附更新说明：请用附注 tag 携带 changelog）"
-          }
+          $report = "更新报告\【$($env:SODAM_VERSION.Trim())】.md"
+          if (-not (Test-Path -LiteralPath $report)) { throw "找不到更新报告：$report" }
+          $notes = Get-Content -LiteralPath $report -Raw -Encoding UTF8
           $text = "notes<<RELEASE_NOTES_EOF`n$notes`nRELEASE_NOTES_EOF`n"
           [System.IO.File]::AppendAllText(
             $env:GITHUB_OUTPUT,
             $text,
             [System.Text.UTF8Encoding]::new($false)
           )
+
+      - name: Delete existing release and tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $repo = "${{ github.repository }}"
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete $tag --repo $repo --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw "删除已有 Release 失败：$tag" }
+          }
+          $remoteTag = git ls-remote --tags origin "refs/tags/$tag"
+          if ($remoteTag) {
+            git push origin ":refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "删除远端 tag 失败：$tag" }
+          }
 
       - name: Download package artifacts
         uses: actions/download-artifact@v4
@@ -146,19 +162,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TITLE }}
           target_commitish: ${{ github.sha }}
-          name: SodaM ${{ env.RELEASE_TAG }}
           body: |
-            ${{ steps.tagnotes.outputs.notes }}
+            ${{ steps.report.outputs.notes }}
 
             ---
 
-            Packages built by GitHub Actions.
+            ### 下载
 
-            Windows (x64 portable):
-            - `windows-x64-portable.zip`：解压后直接运行 `sodam.exe`，配置、日志、缓存都在 exe 同目录
-
-            - `SHA256SUMS`
+            - `sodam-${{ env.SODAM_VERSION }}-windows-x64-portable.zip`：Windows x64 便携版，解压后直接运行 `sodam.exe`，配置、日志、缓存都在 exe 同目录。
+            - `SHA256SUMS`：压缩包校验值。
           files: |
             release/*.zip
             release/SHA256SUMS

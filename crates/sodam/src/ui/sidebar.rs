@@ -46,6 +46,7 @@ fn nav_row(
     let mut row = div()
         .id(("nav", nav as usize))
         .flex()
+        .flex_none()
         .flex_row()
         .items_center()
         .gap(px(theme::space::MD))
@@ -104,13 +105,12 @@ fn playlist_nav_row(playlist: &PlaylistItem, active: bool, cx: &mut Context<Root
             format!("sidebar-playlist-{}", playlist.id).into(),
         ))
         .flex()
+        .flex_none()
         .flex_row()
         .items_center()
-        .gap(px(theme::space::SM))
-        .h(px(32.0))
-        .ml(px(theme::space::SM))
-        .pl(px(theme::space::MD))
-        .pr(px(theme::space::MD))
+        .gap(px(theme::space::MD))
+        .h(theme::nav_row())
+        .px(px(theme::space::MD))
         .rounded(px(theme::radius::ROW))
         .cursor_pointer()
         .when(active, |this| this.bg(theme::surface_selected()))
@@ -127,12 +127,12 @@ fn playlist_nav_row(playlist: &PlaylistItem, active: bool, cx: &mut Context<Root
         .child(
             svg()
                 .path(icons::path("list-music"))
-                .size(px(theme::ICON_SM))
+                .size(px(theme::ICON))
                 .flex_none()
                 .text_color(if active {
                     theme::accent()
                 } else {
-                    theme::text_faint()
+                    theme::text_muted()
                 }),
         )
         .child(
@@ -140,7 +140,7 @@ fn playlist_nav_row(playlist: &PlaylistItem, active: bool, cx: &mut Context<Root
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(theme::Text::Small.size())
+                .text_size(theme::Text::Body.size())
                 .text_color(if active {
                     theme::text()
                 } else {
@@ -153,6 +153,7 @@ fn playlist_nav_row(playlist: &PlaylistItem, active: bool, cx: &mut Context<Root
 
 fn section_label(text: &str) -> impl IntoElement {
     div()
+        .flex_none()
         .px(px(theme::space::MD))
         .pt(px(theme::space::LG))
         .pb(px(theme::space::SM))
@@ -236,7 +237,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>, own_titlebar: bool) -> impl I
         if root.playlists.is_empty() {
             expanded_playlists.push(
                 div()
-                    .ml(px(theme::space::SM))
+                    .flex_none()
                     .px(px(theme::space::MD))
                     .py(px(theme::space::XS))
                     .text_size(theme::Text::Tiny.size())
