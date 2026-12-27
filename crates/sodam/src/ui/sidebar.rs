@@ -96,11 +96,7 @@ fn nav_row(
     .into_any_element()
 }
 
-fn playlist_nav_row(
-    playlist: &PlaylistItem,
-    active: bool,
-    cx: &mut Context<Root>,
-) -> AnyElement {
+fn playlist_nav_row(playlist: &PlaylistItem, active: bool, cx: &mut Context<Root>) -> AnyElement {
     let id = playlist.id.clone();
     let title = playlist.title.clone();
     div()
@@ -226,13 +222,7 @@ pub fn render(root: &Root, cx: &mut Context<Root>, own_titlebar: bool) -> impl I
                 Nav::Library => library_active,
                 _ => current == nav,
             };
-            nav_row(
-                nav,
-                labels[&nav].clone(),
-                active,
-                nav == Nav::Library,
-                cx,
-            )
+            nav_row(nav, labels[&nav].clone(), active, nav == Nav::Library, cx)
         })
         .collect();
     let footer_items: Vec<AnyElement> = [Nav::Settings]
@@ -265,7 +255,9 @@ pub fn render(root: &Root, cx: &mut Context<Root>, own_titlebar: bool) -> impl I
                         .open_playlist
                         .as_ref()
                         .is_some_and(|(id, _, _)| id == &playlist.id),
-                    Nav::Lyrics => matches!(&origin, QueueOrigin::Playlist(id) if id == &playlist.id),
+                    Nav::Lyrics => {
+                        matches!(&origin, QueueOrigin::Playlist(id) if id == &playlist.id)
+                    }
                     _ => false,
                 };
                 expanded_playlists.push(playlist_nav_row(playlist, active, cx));

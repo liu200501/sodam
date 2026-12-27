@@ -7,9 +7,7 @@ use gpui::{
     Window,
 };
 
-use crate::app::{
-    InputSlot, LoginState, Nav, PlaylistDialogMode, Root, VerifyWindowState,
-};
+use crate::app::{InputSlot, LoginState, Nav, PlaylistDialogMode, Root, VerifyWindowState};
 use crate::ui::artwork::{cover, scene_image};
 use crate::ui::icons;
 use crate::ui::middle_drag::DragTarget;
@@ -1006,17 +1004,20 @@ fn filter_input_bar(
         .w(px(320.0))
         .max_w_full()
         .child(
-            div().flex_1().min_w(px(0.0)).child(settings::settings_input_box(
-                id,
-                placeholder,
-                field,
-                focus,
-                slot,
-                bounds,
-                false,
-                window,
-                cx,
-            )),
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(settings::settings_input_box(
+                    id,
+                    placeholder,
+                    field,
+                    focus,
+                    slot,
+                    bounds,
+                    false,
+                    window,
+                    cx,
+                )),
         );
     if !empty {
         bar = bar.child(
@@ -1062,8 +1063,7 @@ fn view_toggle_button(
         .cursor_pointer()
         .text_size(theme::Text::Small.size())
         .when(active, |this| {
-            this.bg(theme::surface_selected())
-                .text_color(theme::text())
+            this.bg(theme::surface_selected()).text_color(theme::text())
         })
         .when(!active, |this| {
             this.text_color(theme::text_muted())
@@ -1566,11 +1566,11 @@ pub fn playlist_dialog(root: &Root, window: &Window, cx: &mut Context<Root>) -> 
         })
         .cursor_pointer();
     if !submitting {
-        confirm = confirm.hover(|style| style.opacity(0.9)).on_click(cx.listener(
-            |root, _event: &ClickEvent, _window, cx| {
+        confirm = confirm
+            .hover(|style| style.opacity(0.9))
+            .on_click(cx.listener(|root, _event: &ClickEvent, _window, cx| {
                 root.submit_playlist_dialog(cx);
-            },
-        ));
+            }));
     }
     let confirm = confirm.child(
         div()
@@ -1601,19 +1601,17 @@ pub fn playlist_dialog(root: &Root, window: &Window, cx: &mut Context<Root>) -> 
                 .text_color(theme::text())
                 .child(title),
         )
-        .child(
-            div().w_full().child(settings::settings_input_box(
-                "playlist-name-input",
-                root.tr("歌单名称").to_string(),
-                &root.playlist_name_field,
-                &root.playlist_name_focus,
-                InputSlot::PlaylistName,
-                &root.playlist_name_bounds,
-                false,
-                window,
-                cx,
-            )),
-        );
+        .child(div().w_full().child(settings::settings_input_box(
+            "playlist-name-input",
+            root.tr("歌单名称").to_string(),
+            &root.playlist_name_field,
+            &root.playlist_name_focus,
+            InputSlot::PlaylistName,
+            &root.playlist_name_bounds,
+            false,
+            window,
+            cx,
+        )));
     if let Some(error) = error {
         card = card.child(
             div()
@@ -1733,10 +1731,7 @@ pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl 
                 let subtitle = if filter_active {
                     root.localized(
                         "匹配 {} / 共 {} 首",
-                        &[
-                            tracks.len().to_string(),
-                            root.liked.len().to_string(),
-                        ],
+                        &[tracks.len().to_string(), root.liked.len().to_string()],
                     )
                 } else {
                     root.localized(

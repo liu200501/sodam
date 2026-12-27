@@ -1213,13 +1213,9 @@ fn ensure_playlist_write_ok(response: &serde_json::Value, context: &str) -> anyh
 /// 新建一个空歌单（默认非私密），返回新歌单 id。
 pub fn create_playlist(session: &Session, name: &str) -> anyhow::Result<String> {
     let name = validate_playlist_name(name)?;
-    let response = libresoda::soda::playlist_edit::create_playlist_response(
-        session.soda(),
-        name,
-        false,
-        &[],
-    )
-    .map_err(|err| wrap_err("新建歌单失败", err))?;
+    let response =
+        libresoda::soda::playlist_edit::create_playlist_response(session.soda(), name, false, &[])
+            .map_err(|err| wrap_err("新建歌单失败", err))?;
     ensure_playlist_write_ok(&response, "新建歌单失败")?;
     let id = libresoda::soda::playlist_edit::extract_playlist_id(&response);
     anyhow::ensure!(!id.trim().is_empty(), "新建歌单失败：服务端没有返回歌单 ID");

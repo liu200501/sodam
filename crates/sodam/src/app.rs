@@ -2630,9 +2630,8 @@ impl Render for Root {
         // 比如从托盘恢复出来的新窗口，焦点是空的，不收的话可见弹窗的 Esc/Enter 就收不到。
         // 关掉后把焦点还回根元素，别停在已经不在树里的句柄上，否则带谓词的快捷键会整片失效。
         let playlist_dialog_open = self.playlist_dialog.is_some();
-        let modal_open = self.close_prompt.is_some()
-            || self.login_modal_visible()
-            || playlist_dialog_open;
+        let modal_open =
+            self.close_prompt.is_some() || self.login_modal_visible() || playlist_dialog_open;
         if modal_open {
             // 打开时收一次焦点；窗口若没有任何焦点元素（比如从托盘恢复的新窗口）也补收一次。
             // 合成一个条件是因为 clippy 不允许两个相同的 if 分支；`focus` 落上后 `focused` 就不再是

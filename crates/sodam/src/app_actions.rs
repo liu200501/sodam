@@ -5756,8 +5756,7 @@ impl Root {
                             .find(|playlist| playlist.id == playlist_id)
                             .map(|playlist| playlist.title.clone())
                             .unwrap_or(playlist_title);
-                        root.open_playlist =
-                            Some((playlist_id, current_title, Arc::new(tracks)));
+                        root.open_playlist = Some((playlist_id, current_title, Arc::new(tracks)));
                         root.finish_middle_drag_for(DragTarget::LibraryDetail);
                         root.library_detail_list.reset(final_count + 1);
                     }
@@ -6593,9 +6592,7 @@ impl Root {
                     .collect::<Vec<_>>(),
             )
         };
-        if self.liked_filter_list_query != query
-            || self.liked_filter_list_len != filtered.len()
-        {
+        if self.liked_filter_list_query != query || self.liked_filter_list_len != filtered.len() {
             self.liked_filter_list_query = query;
             self.liked_filter_list_len = filtered.len();
             self.liked_detail_list.reset(filtered.len() + 1);
@@ -6789,18 +6786,20 @@ impl Root {
             let session = Session::new(settings);
             match mode {
                 PlaylistDialogMode::Create => {
-                    sodam_core::library::create_playlist(&session, &work_name)
-                        .map(|id| PlaylistWriteResult::Created {
+                    sodam_core::library::create_playlist(&session, &work_name).map(|id| {
+                        PlaylistWriteResult::Created {
                             id,
                             name: work_name,
-                        })
+                        }
+                    })
                 }
                 PlaylistDialogMode::Rename { id, .. } => {
-                    sodam_core::library::rename_playlist(&session, &id, &work_name)
-                        .map(|_| PlaylistWriteResult::Renamed {
+                    sodam_core::library::rename_playlist(&session, &id, &work_name).map(|_| {
+                        PlaylistWriteResult::Renamed {
                             id,
                             name: work_name,
-                        })
+                        }
+                    })
                 }
             }
         });
