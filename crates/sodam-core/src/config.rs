@@ -4653,6 +4653,7 @@ mod tests {
             theme,
             language,
             titlebar,
+            library_view: _,
             close_action,
             shortcut_toggle,
             shortcut_previous,
