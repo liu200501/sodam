@@ -209,6 +209,9 @@ pub struct Settings {
     /// Linux 下是否自绘窗口控制按钮：`auto`（默认，按桌面装饰能力）/ `always` / `never`。
     /// Windows 与 macOS 由系统负责，此项不生效。
     pub titlebar: String,
+    /// 「我的歌单」页的展示视图：`grid` / `list`；空串或未知值按网格处理。
+    #[serde(default)]
+    pub library_view: String,
     /// 关闭主窗口时的行为：`ask` / `hide` / `quit`。
     /// 空串 = 没选过，按平台默认：有托盘就收进托盘，没托盘就退出（见 [`CloseAction::decide`]）。
     pub close_action: String,
@@ -1026,6 +1029,7 @@ impl Default for Settings {
             theme: String::new(),
             language: String::new(),
             titlebar: String::new(),
+            library_view: String::new(),
             close_action: String::new(),
             shortcut_toggle: String::new(),
             shortcut_previous: String::new(),
@@ -2345,6 +2349,7 @@ impl Settings {
             theme: _,
             language: _,
             titlebar: _,
+            library_view: _,
             close_action: _,
             shortcut_toggle: _,
             shortcut_previous: _,

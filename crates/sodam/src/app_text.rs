@@ -365,20 +365,38 @@ impl Root {
         self.edit_text(window, cx, |field| field.paste(&text));
     }
 
-    /// Enter：搜索框提交搜索；签名服务表单提交「添加服务」（#321）。
-    pub(crate) fn text_submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.signer_input_focused(_window) {
-            self.submit_signer_form(cx);
-            return;
+    /// Enter：搜索框提交搜索；签名服务表单提交「添加服务」（#321）；
+    /// 歌单弹窗提交新建 / 重命名；筛选框是即时筛选，回车不做事。
+    pub(crate) fn text_submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        match self.focused_input_slot(window) {
+            Some(crate::app::InputSlot::SignerUrl | crate::app::InputSlot::SignerToken) => {
+                self.submit_signer_form(cx);
+            }
+            Some(crate::app::InputSlot::PlaylistName) => self.submit_playlist_dialog(cx),
+            Some(
+                crate::app::InputSlot::LikedFilter
+                | crate::app::InputSlot::LibraryFilter
+                | crate::app::InputSlot::DownloadDir,
+            ) => {}
+            Some(crate::app::InputSlot::Search) => self.run_search(cx),
+            None => {}
         }
-        self.run_search(cx);
     }
 
     /// Esc 的三级优先：先撤 IME 组合，再折叠选区，最后才清空整串（三者都不夺焦点）。
     ///
     /// 签名服务表单（#321）：同样三级处理，整串已空时收起面板交回焦点。
+    /// 歌单弹窗：Esc 直接取消弹窗；筛选框整串已空时把焦点还给根元素。
     pub(crate) fn text_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        if self.signer_input_focused(window) {
+        let slot = self.focused_input_slot(window);
+        if slot == Some(crate::app::InputSlot::PlaylistName) {
+            self.cancel_playlist_dialog(cx);
+            return;
+        }
+        if matches!(
+            slot,
+            Some(crate::app::InputSlot::SignerUrl | crate::app::InputSlot::SignerToken)
+        ) {
             let now = self.search_edit_time();
             let Some(field) = self.focused_input_field(window) else {
                 return;
@@ -400,6 +418,36 @@ impl Root {
             }
             self.settings_signers_open = false;
             cx.notify();
+            return;
+        }
+        if matches!(
+            slot,
+            Some(
+                crate::app::InputSlot::LikedFilter
+                    | crate::app::InputSlot::LibraryFilter
+                    | crate::app::InputSlot::DownloadDir
+            )
+        ) {
+            let now = self.search_edit_time();
+            let Some(field) = self.focused_input_field(window) else {
+                return;
+            };
+            if field.clear_marked() {
+                cx.notify();
+                return;
+            }
+            if field.collapse_selection() {
+                cx.notify();
+                return;
+            }
+            if !field.is_empty() {
+                field.begin_edit();
+                field.clear();
+                field.end_edit(now);
+                cx.notify();
+                return;
+            }
+            self.focus_workspace(window, cx);
             return;
         }
         if self.search_field.clear_marked() {

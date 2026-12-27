@@ -2359,7 +2359,7 @@ fn signers_panel(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> An
 /// 下标测量绘制（见 `masked_display_index`）；文本超宽时带水平滚动偏移，尾部与
 /// 光标保持可见；提交时才读出真实值写入本地配置。
 #[allow(clippy::too_many_arguments)]
-fn settings_input_box(
+pub(crate) fn settings_input_box(
     id: &'static str,
     placeholder: String,
     field: &TextField,

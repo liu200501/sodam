@@ -22,7 +22,8 @@ actions!(
         VolumeUp,
         VolumeDown,
         CyclePlayMode,
-        DismissModal
+        DismissModal,
+        RenameSelectedPlaylist
     ]
 );
 
@@ -254,6 +255,9 @@ pub fn is_bindable_source(source: &str) -> bool {
 /// 再排一遍平台规则，正是 #42 之前那类「只在某个平台生效」的坑。录制界面存的也是
 /// `canonical_keystroke` 的产物，两边同一套归一化才比得准。
 fn reserved_feature(candidate: &str) -> Option<&'static str> {
+    if candidate.trim().eq_ignore_ascii_case("f2") {
+        return Some("重命名歌单");
+    }
     Keystroke::parse(FOCUS_SEARCH_SOURCE)
         .ok()
         .filter(|keystroke| canonical_keystroke(keystroke).eq_ignore_ascii_case(candidate))
@@ -347,6 +351,12 @@ pub fn install(cx: &mut App, settings: &Settings, root: Entity<Root>) {
             root.update(cx, |root, cx| root.dismiss_modal(cx));
         }
     });
+    cx.on_action({
+        let root = root.clone();
+        move |_: &RenameSelectedPlaylist, cx: &mut App| {
+            root.update(cx, |root, cx| root.rename_selected_playlist(cx));
+        }
+    });
 
     apply(cx, settings);
 }
@@ -364,6 +374,16 @@ pub fn apply(cx: &mut App, settings: &Settings) {
     cx.bind_keys(crate::app_text::focus_bindings());
     cx.bind_keys(bindings(settings));
     cx.bind_keys(modal_bindings());
+    cx.bind_keys(fixed_function_bindings());
+}
+
+/// 固定功能键（不可重绑）：F2 重命名当前选中歌单。
+fn fixed_function_bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new(
+        "f2",
+        RenameSelectedPlaylist,
+        Some(GLOBAL_CONTEXT),
+    )]
 }
 
 /// 弹窗的 Esc/Enter：都收起到当前模态上。

@@ -43,9 +43,9 @@ use std::time::SystemTime;
 
 use super::{
     apply_verify_window_result, status_label, verify_window_step, BatchUpgradeProgress, LoginState,
-    Nav, QueueOrigin, Root, SceneModesOrigin, SceneModesState, VerifyWindowState, VerifyWindowStep,
-    QUEUE_STOPPED_TEXT, REMOTE_TEXT, RETRY_TEXT, ROW_BATCH, SAVE_TEXT, SIGNER_MEASURE_TIMEOUT_TEXT,
-    STARTUP_SAVE_TEXT,
+    Nav, PlaylistDialog, PlaylistDialogMode, QueueOrigin, Root, SceneModesOrigin, SceneModesState,
+    VerifyWindowState, VerifyWindowStep, QUEUE_STOPPED_TEXT, REMOTE_TEXT, RETRY_TEXT, ROW_BATCH,
+    SAVE_TEXT, SIGNER_MEASURE_TIMEOUT_TEXT, STARTUP_SAVE_TEXT,
 };
 
 use sodam_core::queue::{PlayMode, Queue};
@@ -66,6 +66,12 @@ impl Drop for SceneCleanupGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+/// 后台新建 / 重命名歌单的结果，回到 UI 线程统一落态。
+enum PlaylistWriteResult {
+    Created { id: String, name: String },
+    Renamed { id: String, name: String },
 }
 
 /// 单首 / 批量两条路各自的日志级别。
@@ -4396,6 +4402,7 @@ impl Root {
         self.close_playlist_detail();
         self.song_menu = None;
         self.playlist_picker = None;
+        self.reset_playlist_ui_state();
         // 听歌模式是按账号给的内容：换号不清，新账号会先看到上一个账号的常用模式。
         self.reset_scene_state();
         self.set_nav(Nav::Settings, cx);
@@ -5742,7 +5749,15 @@ impl Root {
                             }
                         }
                         let final_count = tracks.len();
-                        root.open_playlist = Some((playlist_id, playlist_title, Arc::new(tracks)));
+                        // 加载期间可能已经改名：详情标题以当前列表为准，别被旧标题盖回去。
+                        let current_title = root
+                            .playlists
+                            .iter()
+                            .find(|playlist| playlist.id == playlist_id)
+                            .map(|playlist| playlist.title.clone())
+                            .unwrap_or(playlist_title);
+                        root.open_playlist =
+                            Some((playlist_id, current_title, Arc::new(tracks)));
                         root.finish_middle_drag_for(DragTarget::LibraryDetail);
                         root.library_detail_list.reset(final_count + 1);
                     }
@@ -6490,6 +6505,7 @@ impl Root {
                 self.liked_ids_failed = false;
                 self.liked_loaded = false;
                 self.close_playlist_detail();
+                self.reset_playlist_ui_state();
                 // 常用模式/探索歌单同样属于上一个账号：清掉；正停在这一页就用新身份重读，
                 // 否则页面会空到用户离开再回来。
                 self.reset_scene_state();
@@ -6519,6 +6535,345 @@ impl Root {
         // 不会再叠出第二条；全局轻提示留给需要叫住用户的事件。
         self.set_status_text(self.tr("配置文件已更新，改动已生效"));
         cx.notify();
+    }
+
+    /// 换账号 / 登出时清掉歌单页的筛选、弹窗与右键菜单，避免把上一个账号的
+    /// 搜索词或正在编辑的歌单名带到新身份上。
+    fn reset_playlist_ui_state(&mut self) {
+        self.liked_filter_field.clear();
+        self.library_filter_field.clear();
+        self.playlist_name_field.clear();
+        self.playlist_dialog = None;
+        self.sidebar_menu = None;
+        self.liked_filter_list_query.clear();
+        self.liked_filter_list_len = 0;
+        self.reset_modal_focus_state();
+    }
+
+    fn normalized_filter(text: &str) -> String {
+        text.trim().to_lowercase()
+    }
+
+    fn track_matches_filter(track: &TrackItem, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        track.title.to_lowercase().contains(query)
+            || track.artist.to_lowercase().contains(query)
+            || track.album.to_lowercase().contains(query)
+    }
+
+    pub(crate) fn liked_filter_query(&self) -> String {
+        Self::normalized_filter(self.liked_filter_field.text())
+    }
+
+    pub(crate) fn liked_matched_count(&self) -> usize {
+        let query = self.liked_filter_query();
+        if query.is_empty() {
+            self.liked.len()
+        } else {
+            self.liked
+                .iter()
+                .filter(|track| Self::track_matches_filter(track, &query))
+                .count()
+        }
+    }
+
+    /// 喜欢页渲染前调用：算出当前筛选结果，并在关键词 / 结果数变化时重置虚拟列表。
+    pub(crate) fn sync_liked_filtered_tracks(&mut self) -> Arc<Vec<TrackItem>> {
+        let query = self.liked_filter_query();
+        let filtered = if query.is_empty() {
+            self.liked.clone()
+        } else {
+            Arc::new(
+                self.liked
+                    .iter()
+                    .filter(|track| Self::track_matches_filter(track, &query))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        if self.liked_filter_list_query != query
+            || self.liked_filter_list_len != filtered.len()
+        {
+            self.liked_filter_list_query = query;
+            self.liked_filter_list_len = filtered.len();
+            self.liked_detail_list.reset(filtered.len() + 1);
+        }
+        filtered
+    }
+
+    pub(crate) fn library_filter_query(&self) -> String {
+        Self::normalized_filter(self.library_filter_field.text())
+    }
+
+    pub(crate) fn library_matched_count(&self) -> usize {
+        let query = self.library_filter_query();
+        if query.is_empty() {
+            self.playlists.len()
+        } else {
+            self.playlists
+                .iter()
+                .filter(|playlist| {
+                    playlist.title.to_lowercase().contains(&query)
+                        || playlist.creator.to_lowercase().contains(&query)
+                })
+                .count()
+        }
+    }
+
+    pub(crate) fn filtered_playlists(&self) -> Vec<PlaylistItem> {
+        let query = self.library_filter_query();
+        if query.is_empty() {
+            self.playlists.clone()
+        } else {
+            self.playlists
+                .iter()
+                .filter(|playlist| {
+                    playlist.title.to_lowercase().contains(&query)
+                        || playlist.creator.to_lowercase().contains(&query)
+                })
+                .cloned()
+                .collect()
+        }
+    }
+
+    pub(crate) fn library_shows_list(&self) -> bool {
+        self.settings.library_view == "list"
+    }
+
+    pub(crate) fn set_library_list_view(&mut self, list: bool, cx: &mut Context<Self>) {
+        let value = if list { "list" } else { "grid" };
+        if self.settings.library_view != value {
+            self.settings.library_view = value.to_string();
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    /// F2：重命名当前选中的歌单（只在「我的歌单」详情页且是自建歌单时生效）。
+    pub(crate) fn rename_selected_playlist(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_menu = None;
+        if self.nav != Nav::Library || self.playlist_dialog.is_some() {
+            return;
+        }
+        let Some((playlist_id, _, _)) = &self.open_playlist else {
+            return;
+        };
+        let Some(playlist) = self
+            .playlists
+            .iter()
+            .find(|playlist| &playlist.id == playlist_id)
+            .cloned()
+        else {
+            return;
+        };
+        if !playlist.owned {
+            self.set_status_text(self.tr("只能重命名自己创建的歌单"));
+            cx.notify();
+            return;
+        }
+        self.playlist_name_field.set_text(playlist.title.clone());
+        self.playlist_name_field.select_all();
+        self.playlist_dialog = Some(PlaylistDialog {
+            mode: PlaylistDialogMode::Rename {
+                id: playlist.id,
+                original: playlist.title,
+            },
+            submitting: false,
+            error: None,
+        });
+        self.modal_focus_pending = true;
+        cx.notify();
+    }
+
+    /// 右键「我的歌单」→ 新建歌单。
+    pub(crate) fn open_create_playlist_dialog(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_menu = None;
+        if self.settings.cookie.trim().is_empty() || self.session.is_none() {
+            self.set_status_text(self.tr("请先登录后再新建歌单"));
+            cx.notify();
+            return;
+        }
+        if self.playlist_dialog.is_some() {
+            return;
+        }
+        self.playlist_name_field.set_text("");
+        self.playlist_dialog = Some(PlaylistDialog {
+            mode: PlaylistDialogMode::Create,
+            submitting: false,
+            error: None,
+        });
+        self.modal_focus_pending = true;
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_playlist_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.playlist_dialog.take().is_some() {
+            self.playlist_name_field.clear();
+            self.reset_modal_focus_state();
+            cx.notify();
+        }
+    }
+
+    fn playlist_name_validation_key(name: &str) -> Option<&'static str> {
+        if name.trim().is_empty() {
+            Some("请输入歌单名称")
+        } else if name.chars().count() > sodam_core::library::PLAYLIST_NAME_MAX_CHARS {
+            Some("歌单名称最多 30 个字符")
+        } else {
+            None
+        }
+    }
+
+    fn playlist_write_error(&self, err: &anyhow::Error) -> String {
+        let raw = err.to_string();
+        if raw.contains("敏感") || raw.contains("HIT_SENSITIVE_WORD") || raw.contains("1000014") {
+            self.tr("歌单名称包含敏感词，请换一个名称").to_string()
+        } else if raw.contains("最多 30") {
+            self.tr("歌单名称最多 30 个字符").to_string()
+        } else if raw.contains("需要先登录")
+            || raw.contains("未登录")
+            || raw.contains("cookie")
+            || raw.contains("Cookie")
+        {
+            self.tr("登录状态已失效，请重新登录").to_string()
+        } else {
+            self.failure_text("保存歌单失败", err, "保存歌单失败，请检查网络后重试")
+        }
+    }
+
+    pub(crate) fn submit_playlist_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.playlist_dialog.as_ref() else {
+            return;
+        };
+        if dialog.submitting {
+            return;
+        }
+        let mode = dialog.mode.clone();
+        let name = self.playlist_name_field.text().trim().to_string();
+        if let Some(key) = Self::playlist_name_validation_key(&name) {
+            let message = self.tr(key).to_string();
+            if let Some(dialog) = self.playlist_dialog.as_mut() {
+                dialog.error = Some(message);
+            }
+            cx.notify();
+            return;
+        }
+        let unchanged = match &mode {
+            PlaylistDialogMode::Rename { original, .. } => name.as_str() == original.trim(),
+            PlaylistDialogMode::Create => false,
+        };
+        if unchanged {
+            self.cancel_playlist_dialog(cx);
+            return;
+        }
+        if self.session.is_none() || self.settings.cookie.trim().is_empty() {
+            let message = self.tr("登录状态已失效，请重新登录").to_string();
+            if let Some(dialog) = self.playlist_dialog.as_mut() {
+                dialog.error = Some(message);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(dialog) = self.playlist_dialog.as_mut() {
+            dialog.submitting = true;
+            dialog.error = None;
+        }
+        cx.notify();
+
+        let settings = self.settings.clone();
+        let auth_epoch = self.auth_epoch;
+        let work_name = name.clone();
+        let work = cx.background_spawn(async move {
+            let session = Session::new(settings);
+            match mode {
+                PlaylistDialogMode::Create => {
+                    sodam_core::library::create_playlist(&session, &work_name)
+                        .map(|id| PlaylistWriteResult::Created {
+                            id,
+                            name: work_name,
+                        })
+                }
+                PlaylistDialogMode::Rename { id, .. } => {
+                    sodam_core::library::rename_playlist(&session, &id, &work_name)
+                        .map(|_| PlaylistWriteResult::Renamed {
+                            id,
+                            name: work_name,
+                        })
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |root, cx| {
+                if root.auth_epoch != auth_epoch {
+                    return;
+                }
+                if root.playlist_dialog.is_none() {
+                    return;
+                }
+                if let Some(dialog) = root.playlist_dialog.as_mut() {
+                    dialog.submitting = false;
+                }
+                match result {
+                    Ok(PlaylistWriteResult::Created { id, name }) => {
+                        root.playlist_dialog = None;
+                        root.playlist_name_field.clear();
+                        root.reset_modal_focus_state();
+                        if root.nav != Nav::Library {
+                            root.set_nav(Nav::Library, cx);
+                        } else {
+                            root.load_playlists(cx);
+                        }
+                        if !root.playlists.iter().any(|playlist| playlist.id == id) {
+                            let creator = root
+                                .account
+                                .as_ref()
+                                .map(|account| account.nickname.clone())
+                                .unwrap_or_default();
+                            root.playlists.insert(
+                                0,
+                                PlaylistItem {
+                                    id: id.clone(),
+                                    title: name.clone(),
+                                    cover: String::new(),
+                                    track_count: 0,
+                                    creator,
+                                    owned: true,
+                                },
+                            );
+                        }
+                        root.open_playlist(id, Some(name.clone()), cx);
+                        root.set_status("已新建歌单：{}", &[name]);
+                    }
+                    Ok(PlaylistWriteResult::Renamed { id, name }) => {
+                        root.playlist_dialog = None;
+                        root.playlist_name_field.clear();
+                        root.reset_modal_focus_state();
+                        for playlist in root.playlists.iter_mut() {
+                            if playlist.id == id {
+                                playlist.title = name.clone();
+                            }
+                        }
+                        if let Some((open_id, title, _)) = root.open_playlist.as_mut() {
+                            if *open_id == id {
+                                *title = name.clone();
+                            }
+                        }
+                        root.set_status("已重命名歌单：{}", &[name]);
+                    }
+                    Err(err) => {
+                        let message = root.playlist_write_error(&err);
+                        if let Some(dialog) = root.playlist_dialog.as_mut() {
+                            dialog.error = Some(message);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

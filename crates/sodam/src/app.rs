@@ -382,6 +382,20 @@ pub struct PlaylistPicker {
     pub position: gpui::Point<gpui::Pixels>,
 }
 
+/// 歌单弹窗要做的事：新建，或重命名某张自建歌单。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaylistDialogMode {
+    Create,
+    Rename { id: String, original: String },
+}
+
+/// 新建 / 重命名歌单弹窗状态。
+pub struct PlaylistDialog {
+    pub mode: PlaylistDialogMode,
+    pub submitting: bool,
+    pub error: Option<String>,
+}
+
 /// 批量升级进度（完成数与总数）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BatchUpgradeProgress {
@@ -446,6 +460,8 @@ pub struct Root {
     pub search_playlists_scroll: gpui::ScrollHandle,
     /// 我的歌单卡片网格外层的滚动句柄。
     pub playlist_grid_scroll: gpui::ScrollHandle,
+    /// 侧栏中间区域（导航 + 展开的我的歌单）的滚动句柄。
+    pub sidebar_scroll: gpui::ScrollHandle,
     /// 中键拖动的状态，只算数不碰窗口（见 ui::middle_drag）。
     pub(crate) middle_drag: ui::middle_drag::MiddleDrag,
     /// 中键自动滚动帧循环的上一帧时刻：每帧按它算 dt。没在拖就是 `None`。
@@ -735,6 +751,8 @@ pub struct Root {
     pub playlist_picker: Option<PlaylistPicker>,
     /// 音质菜单锚点：播放条徽章被点中时的鼠标位置（`None` = 菜单关着）。
     pub quality_menu: Option<gpui::Point<gpui::Pixels>>,
+    /// 侧栏「我的歌单」右键菜单锚点（`None` = 菜单关着）。
+    pub sidebar_menu: Option<gpui::Point<gpui::Pixels>>,
     /// 播放请求序号：每次 start_track +1。
     ///
     /// 作用：加载是异步的（下载 + 解密），如果用户在 A 加载途中换了 B，
@@ -877,6 +895,26 @@ pub struct Root {
     pub(crate) download_dir_focus: gpui::FocusHandle,
     pub(crate) download_dir_bounds:
         std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 「我喜欢的音乐」页的本地筛选框。
+    pub liked_filter_field: TextField,
+    pub(crate) liked_filter_focus: gpui::FocusHandle,
+    pub(crate) liked_filter_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 「我的歌单」列表页的本地筛选框。
+    pub library_filter_field: TextField,
+    pub(crate) library_filter_focus: gpui::FocusHandle,
+    pub(crate) library_filter_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 新建 / 重命名歌单弹窗的名称输入框。
+    pub playlist_name_field: TextField,
+    pub(crate) playlist_name_focus: gpui::FocusHandle,
+    pub(crate) playlist_name_bounds:
+        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// 新建 / 重命名歌单弹窗；`Some` 表示正弹着。
+    pub playlist_dialog: Option<PlaylistDialog>,
+    /// 上次为喜欢页筛选重置虚拟列表时的（关键词、结果数），用于检测变化。
+    pub(crate) liked_filter_list_query: String,
+    pub(crate) liked_filter_list_len: usize,
     /// 各列表当前渲染的行数（点「显示更多」时递增）。
     /// 扫码登录状态与轮询中的 token。
     pub login: LoginState,
@@ -1080,6 +1118,7 @@ impl Root {
             song_menu: None,
             playlist_picker: None,
             quality_menu: None,
+            sidebar_menu: None,
             play_seq: 0,
             playback_error: None,
             consecutive_failures: 0,
@@ -1119,6 +1158,7 @@ impl Root {
             search_albums_scroll: gpui::ScrollHandle::new(),
             search_playlists_scroll: gpui::ScrollHandle::new(),
             playlist_grid_scroll: gpui::ScrollHandle::new(),
+            sidebar_scroll: gpui::ScrollHandle::new(),
             middle_drag: ui::middle_drag::MiddleDrag::default(),
             middle_drag_last_frame: None,
             lyrics_scroll: gpui::ScrollHandle::new(),
@@ -1265,6 +1305,18 @@ impl Root {
             download_dir_field,
             download_dir_focus: cx.focus_handle(),
             download_dir_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            liked_filter_field: TextField::default(),
+            liked_filter_focus: cx.focus_handle(),
+            liked_filter_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            library_filter_field: TextField::default(),
+            library_filter_focus: cx.focus_handle(),
+            library_filter_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            playlist_name_field: TextField::default(),
+            playlist_name_focus: cx.focus_handle(),
+            playlist_name_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            playlist_dialog: None,
+            liked_filter_list_query: String::new(),
+            liked_filter_list_len: 0,
             login: LoginState::Idle,
             account: None,
             engine,
@@ -1815,12 +1867,17 @@ pub(crate) enum InputSlot {
     SignerUrl,
     SignerToken,
     DownloadDir,
+    LikedFilter,
+    LibraryFilter,
+    PlaylistName,
 }
 
 impl Root {
     /// 焦点落在哪个输入框上；都没有时返回 None。
     pub(crate) fn focused_input_slot(&self, window: &Window) -> Option<InputSlot> {
-        if self.search_focus.is_focused(window) {
+        if self.playlist_dialog.is_some() && self.playlist_name_focus.is_focused(window) {
+            Some(InputSlot::PlaylistName)
+        } else if self.search_focus.is_focused(window) {
             Some(InputSlot::Search)
         } else if self.signer_url_focus.is_focused(window) {
             Some(InputSlot::SignerUrl)
@@ -1828,6 +1885,10 @@ impl Root {
             Some(InputSlot::SignerToken)
         } else if self.download_dir_focus.is_focused(window) {
             Some(InputSlot::DownloadDir)
+        } else if self.liked_filter_focus.is_focused(window) {
+            Some(InputSlot::LikedFilter)
+        } else if self.library_filter_focus.is_focused(window) {
+            Some(InputSlot::LibraryFilter)
         } else {
             None
         }
@@ -1840,6 +1901,9 @@ impl Root {
             Some(InputSlot::SignerUrl) => Some(&mut self.signer_url_field),
             Some(InputSlot::SignerToken) => Some(&mut self.signer_token_field),
             Some(InputSlot::DownloadDir) => Some(&mut self.download_dir_field),
+            Some(InputSlot::LikedFilter) => Some(&mut self.liked_filter_field),
+            Some(InputSlot::LibraryFilter) => Some(&mut self.library_filter_field),
+            Some(InputSlot::PlaylistName) => Some(&mut self.playlist_name_field),
             None => None,
         }
     }
@@ -1851,6 +1915,9 @@ impl Root {
             InputSlot::SignerToken => &self.signer_token_focus,
             InputSlot::DownloadDir => &self.download_dir_focus,
             InputSlot::Search => &self.search_focus,
+            InputSlot::LikedFilter => &self.liked_filter_focus,
+            InputSlot::LibraryFilter => &self.library_filter_focus,
+            InputSlot::PlaylistName => &self.playlist_name_focus,
         }
     }
 
@@ -1860,7 +1927,20 @@ impl Root {
             InputSlot::SignerToken => &mut self.signer_token_field,
             InputSlot::DownloadDir => &mut self.download_dir_field,
             InputSlot::Search => &mut self.search_field,
+            InputSlot::LikedFilter => &mut self.liked_filter_field,
+            InputSlot::LibraryFilter => &mut self.library_filter_field,
+            InputSlot::PlaylistName => &mut self.playlist_name_field,
         }
+    }
+
+    /// 清空筛选 / 弹窗输入框（保留焦点状态由调用方决定）。
+    pub(crate) fn clear_input_slot(&mut self, slot: InputSlot, cx: &mut Context<Self>) {
+        let now = self.search_edit_time();
+        let field = self.settings_text_field(slot);
+        field.begin_edit();
+        field.clear();
+        field.end_edit(now);
+        cx.notify();
     }
 
     /// 下载目录输入框每次改动后同步进配置并排进后台写队列。
@@ -1942,6 +2022,18 @@ impl EntityInputHandler for Root {
                 .download_dir_field
                 .marked()
                 .map(|range| self.download_dir_field.utf16_range_from_byte(range)),
+            crate::app::InputSlot::LikedFilter => self
+                .liked_filter_field
+                .marked()
+                .map(|range| self.liked_filter_field.utf16_range_from_byte(range)),
+            crate::app::InputSlot::LibraryFilter => self
+                .library_filter_field
+                .marked()
+                .map(|range| self.library_filter_field.utf16_range_from_byte(range)),
+            crate::app::InputSlot::PlaylistName => self
+                .playlist_name_field
+                .marked()
+                .map(|range| self.playlist_name_field.utf16_range_from_byte(range)),
         }
     }
 
@@ -2029,6 +2121,9 @@ impl EntityInputHandler for Root {
             crate::app::InputSlot::SignerUrl => self.signer_url_bounds.get(),
             crate::app::InputSlot::SignerToken => self.signer_token_bounds.get(),
             crate::app::InputSlot::DownloadDir => self.download_dir_bounds.get(),
+            crate::app::InputSlot::LikedFilter => self.liked_filter_bounds.get(),
+            crate::app::InputSlot::LibraryFilter => self.library_filter_bounds.get(),
+            crate::app::InputSlot::PlaylistName => self.playlist_name_bounds.get(),
             crate::app::InputSlot::Search => unreachable!("上一分支已返回"),
         }
         .unwrap_or(element_bounds);
@@ -2066,6 +2161,18 @@ impl EntityInputHandler for Root {
             crate::app::InputSlot::DownloadDir => Some(
                 self.download_dir_field
                     .byte_to_utf16(self.download_dir_field.len()),
+            ),
+            crate::app::InputSlot::LikedFilter => Some(
+                self.liked_filter_field
+                    .byte_to_utf16(self.liked_filter_field.len()),
+            ),
+            crate::app::InputSlot::LibraryFilter => Some(
+                self.library_filter_field
+                    .byte_to_utf16(self.library_filter_field.len()),
+            ),
+            crate::app::InputSlot::PlaylistName => Some(
+                self.playlist_name_field
+                    .byte_to_utf16(self.playlist_name_field.len()),
             ),
         }
     }
@@ -2121,7 +2228,10 @@ impl Root {
     /// 是否有弹层开着（右键菜单或档位菜单）。遮罩与关闭逻辑只看这一处，
     /// 加第四个菜单时不必再改两个地方。
     pub(crate) fn any_menu_open(&self) -> bool {
-        self.song_menu.is_some() || self.playlist_picker.is_some() || self.quality_menu.is_some()
+        self.song_menu.is_some()
+            || self.playlist_picker.is_some()
+            || self.quality_menu.is_some()
+            || self.sidebar_menu.is_some()
     }
 
     /// 普通操作反馈：只进入底部状态行，不触发全局 message。
@@ -2241,6 +2351,12 @@ impl Root {
     fn reset_modal_focus_state(&mut self) {
         self.modal_focus_pending = false;
         self.search_focus_pending = false;
+    }
+
+    /// 把焦点还给根元素，用于弹窗 / 菜单交互结束后。
+    pub(crate) fn focus_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.workspace_focus, cx);
+        cx.notify();
     }
 
     /// 关掉弹窗，什么都不做。
@@ -2513,15 +2629,28 @@ impl Render for Root {
         // 弹窗内部怎么切焦点都不受影响；但「当前窗口没有任何焦点元素」时也要收一次——
         // 比如从托盘恢复出来的新窗口，焦点是空的，不收的话可见弹窗的 Esc/Enter 就收不到。
         // 关掉后把焦点还回根元素，别停在已经不在树里的句柄上，否则带谓词的快捷键会整片失效。
-        let modal_open = self.close_prompt.is_some() || self.login_modal_visible();
+        let playlist_dialog_open = self.playlist_dialog.is_some();
+        let modal_open = self.close_prompt.is_some()
+            || self.login_modal_visible()
+            || playlist_dialog_open;
         if modal_open {
             // 打开时收一次焦点；窗口若没有任何焦点元素（比如从托盘恢复的新窗口）也补收一次。
             // 合成一个条件是因为 clippy 不允许两个相同的 if 分支；`focus` 落上后 `focused` 就不再是
             // None，无焦点兜底自然只触发一次，不会变成每帧抢。
             if std::mem::take(&mut self.modal_focus_pending) || window.focused(cx).is_none() {
-                window.focus(&self.modal_focus, cx);
+                let dialog_takes_focus = playlist_dialog_open
+                    && self.close_prompt.is_none()
+                    && !self.login_modal_visible();
+                if dialog_takes_focus {
+                    window.focus(&self.playlist_name_focus, cx);
+                } else {
+                    window.focus(&self.modal_focus, cx);
+                }
             }
-        } else if window.focused(cx).is_none() || self.modal_focus.is_focused(window) {
+        } else if window.focused(cx).is_none()
+            || self.modal_focus.is_focused(window)
+            || self.playlist_name_focus.is_focused(window)
+        {
             // 没有元素聚焦时把焦点收回根元素；刚关掉弹窗时也一样收回来。
             window.focus(&self.workspace_focus, cx);
         }
@@ -2787,11 +2916,17 @@ impl Render for Root {
             .when(self.song_menu.is_some(), |this| {
                 this.child(crate::views::song_menu(self, cx))
             })
+            .when(self.sidebar_menu.is_some(), |this| {
+                this.child(crate::views::sidebar_menu(self, cx))
+            })
             .when(self.playlist_picker.is_some(), |this| {
                 this.child(crate::views::playlist_picker(self, cx))
             })
             .when_some(self.quality_menu, |this, position| {
                 this.child(ui::player_bar::quality_menu(self, cx, position))
+            })
+            .when(self.playlist_dialog.is_some(), |this| {
+                this.child(crate::views::playlist_dialog(self, window, cx))
             })
             .when(self.login_modal_visible(), |this| {
                 this.child(crate::views::login_modal(self, cx))
@@ -2820,6 +2955,7 @@ impl Render for Root {
                                         root.song_menu = None;
                                         root.playlist_picker = None;
                                         root.quality_menu = None;
+                                        root.sidebar_menu = None;
                                         cx.notify();
                                     }
                                 }),

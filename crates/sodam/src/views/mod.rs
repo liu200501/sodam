@@ -7,7 +7,9 @@ use gpui::{
     Window,
 };
 
-use crate::app::{LoginState, Nav, Root, VerifyWindowState};
+use crate::app::{
+    InputSlot, LoginState, Nav, PlaylistDialogMode, Root, VerifyWindowState,
+};
 use crate::ui::artwork::{cover, scene_image};
 use crate::ui::icons;
 use crate::ui::middle_drag::DragTarget;
@@ -28,7 +30,7 @@ pub mod shortcut_card;
 use settings::duration_of;
 
 use sodam_core::library::SearchScope;
-use sodam_core::models::{AlbumItem, ArtistItem, SearchEntry};
+use sodam_core::models::{AlbumItem, ArtistItem, PlaylistItem, SearchEntry};
 
 /// 官方客户端那种整宽列布局：`# / 歌曲 / 歌手 / 专辑 / 时长`。
 ///
@@ -244,6 +246,7 @@ fn track_row(
             move |event: &MouseDownEvent, _window, cx: &mut gpui::App| {
                 menu_entity.update(cx, |root, cx| {
                     root.playlist_picker = None;
+                    root.sidebar_menu = None;
                     root.song_menu = Some(crate::app::SongMenu {
                         track: menu_track.clone(),
                         position: event.position,
@@ -834,6 +837,14 @@ fn subtitle_for(root: &Root) -> String {
                 root.tr("未登录：先在「登录」页扫码").to_string()
             } else if root.liked.is_empty() {
                 root.tr("正在读取…").to_string()
+            } else if !root.liked_filter_query().is_empty() {
+                root.localized(
+                    "匹配 {} / 共 {} 首",
+                    &[
+                        root.liked_matched_count().to_string(),
+                        root.liked.len().to_string(),
+                    ],
+                )
             } else {
                 root.localized("{} 首", &[root.liked.len().to_string()])
             }
@@ -845,6 +856,14 @@ fn subtitle_for(root: &Root) -> String {
                     root.tr("未登录：先在「登录」页扫码").to_string()
                 } else if root.playlists.is_empty() {
                     root.tr("正在读取…").to_string()
+                } else if !root.library_filter_query().is_empty() {
+                    root.localized(
+                        "匹配 {} / 共 {} 个歌单",
+                        &[
+                            root.library_matched_count().to_string(),
+                            root.playlists.len().to_string(),
+                        ],
+                    )
                 } else {
                     root.localized("{} 个歌单", &[root.playlists.len().to_string()])
                 }
@@ -965,18 +984,150 @@ fn empty_state(icon: &'static str, text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// 歌单卡片网格（我的歌单 / 收藏）。
-fn playlist_grid(root: &Root, cx: &mut Context<Root>) -> AnyElement {
-    if root.playlists.is_empty() {
-        // 加载中显示圆圈；加载完才说「还没有歌单」
-        return if root.loading_library {
-            loading_state(root.tr("正在读取歌单…"))
-        } else {
-            empty_state("list-music", root.tr("还没有歌单"))
-        };
+/// 页面顶部的本地筛选框（搜索图标缺失时用输入框 + 清除按钮）。
+#[allow(clippy::too_many_arguments)]
+fn filter_input_bar(
+    id: &'static str,
+    clear_id: &'static str,
+    placeholder: String,
+    field: &crate::ui::text_field::TextField,
+    focus: &gpui::FocusHandle,
+    bounds: &std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    slot: InputSlot,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> AnyElement {
+    let empty = field.is_empty();
+    let mut bar = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::space::XS))
+        .w(px(320.0))
+        .max_w_full()
+        .child(
+            div().flex_1().min_w(px(0.0)).child(settings::settings_input_box(
+                id,
+                placeholder,
+                field,
+                focus,
+                slot,
+                bounds,
+                false,
+                window,
+                cx,
+            )),
+        );
+    if !empty {
+        bar = bar.child(
+            div()
+                .id(clear_id)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(theme::size::CONTROL_SM))
+                .rounded(px(theme::radius::ROW))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_hover()))
+                .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+                    root.clear_input_slot(slot, cx);
+                }))
+                .child(
+                    svg()
+                        .path(icons::path("x"))
+                        .size(px(theme::ICON_SM))
+                        .text_color(theme::text_faint()),
+                ),
+        );
     }
-    let cards: Vec<AnyElement> = root
-        .playlists
+    bar.into_any_element()
+}
+
+fn view_toggle_button(
+    id: &'static str,
+    label: String,
+    active: bool,
+    want_list: bool,
+    cx: &mut Context<Root>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(theme::size::CONTROL_SM))
+        .px(px(theme::space::MD))
+        .rounded(px(theme::radius::ROW))
+        .cursor_pointer()
+        .text_size(theme::Text::Small.size())
+        .when(active, |this| {
+            this.bg(theme::surface_selected())
+                .text_color(theme::text())
+        })
+        .when(!active, |this| {
+            this.text_color(theme::text_muted())
+                .hover(|style| style.bg(theme::surface_hover()))
+        })
+        .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+            root.set_library_list_view(want_list, cx);
+        }))
+        .child(label)
+        .into_any_element()
+}
+
+fn library_toolbar(root: &Root, window: &Window, cx: &mut Context<Root>) -> AnyElement {
+    let list_view = root.library_shows_list();
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(theme::space::SM))
+        .w_full()
+        .child(filter_input_bar(
+            "library-filter-input",
+            "library-filter-clear",
+            root.tr("搜索我的歌单").to_string(),
+            &root.library_filter_field,
+            &root.library_filter_focus,
+            &root.library_filter_bounds,
+            InputSlot::LibraryFilter,
+            window,
+            cx,
+        ))
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::space::XS))
+                .p(px(theme::space::XS))
+                .rounded(px(theme::radius::ROW))
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::border())
+                .child(view_toggle_button(
+                    "library-view-grid",
+                    root.tr("网格").to_string(),
+                    !list_view,
+                    false,
+                    cx,
+                ))
+                .child(view_toggle_button(
+                    "library-view-list",
+                    root.tr("列表").to_string(),
+                    list_view,
+                    true,
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
+/// 歌单卡片网格（我的歌单 / 收藏）。
+fn playlist_grid(root: &Root, playlists: &[PlaylistItem], cx: &mut Context<Root>) -> AnyElement {
+    let cards: Vec<AnyElement> = playlists
         .iter()
         .map(|playlist| {
             let cover_path = root.cover_of(&playlist.cover);
@@ -1024,6 +1175,75 @@ fn playlist_grid(root: &Root, cx: &mut Context<Root>) -> AnyElement {
         .flex_wrap()
         .gap(px(theme::space::LG))
         .children(cards)
+        .into_any_element()
+}
+
+/// 歌单列表视图：每行封面 + 歌单名 + 歌曲数 / 创建者。
+fn playlist_list(root: &Root, playlists: &[PlaylistItem], cx: &mut Context<Root>) -> AnyElement {
+    let rows: Vec<AnyElement> = playlists
+        .iter()
+        .map(|playlist| {
+            let cover_path = root.cover_of(&playlist.cover);
+            let id = playlist.id.clone();
+            let meta = if playlist.creator.is_empty() {
+                root.localized("{} 首", &[playlist.track_count.to_string()])
+            } else {
+                root.localized(
+                    "{} 首 · {}",
+                    &[playlist.track_count.to_string(), playlist.creator.clone()],
+                )
+            };
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("playlist-row-{}", playlist.id).into(),
+                ))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(theme::space::MD))
+                .h(px(64.0))
+                .px(px(theme::space::SM))
+                .rounded(px(theme::radius::ROW))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::surface_hover()))
+                .on_click(cx.listener(move |root, _event: &ClickEvent, _window, cx| {
+                    root.song_menu = None;
+                    root.sidebar_menu = None;
+                    root.open_playlist(id.clone(), None, cx);
+                }))
+                .child(cover(cover_path, 48.0, theme::radius::ART))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::space::XS))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(theme::Text::Body.size())
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme::text())
+                                .child(playlist.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(theme::Text::Small.size())
+                                .text_color(theme::text_muted())
+                                .child(meta),
+                        ),
+                )
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::space::XS))
+        .w_full()
+        .children(rows)
         .into_any_element()
 }
 
@@ -1248,6 +1468,203 @@ fn playlist_picker_title(root: &Root, song_title: &str) -> String {
     root.localized("移动到歌单：{}", &[song_title.to_string()])
 }
 
+/// 侧栏「我的歌单」右键菜单：目前只有「新建歌单」。
+pub fn sidebar_menu(root: &Root, cx: &mut Context<Root>) -> AnyElement {
+    let Some(position) = root.sidebar_menu else {
+        return div().into_any_element();
+    };
+    let item = menu_item(
+        "sidebar-new-playlist",
+        "plus",
+        root.tr("新建歌单").to_string(),
+        move |root, cx| root.open_create_playlist_dialog(cx),
+        cx,
+    );
+    gpui::deferred(
+        gpui::anchored()
+            .snap_to_window()
+            .position(point(position.x, position.y))
+            .child(
+                div()
+                    .id("sidebar-menu")
+                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .flex()
+                    .flex_col()
+                    .w(px(180.0))
+                    .p(px(theme::space::XS))
+                    .rounded(px(theme::radius::CARD))
+                    .bg(theme::surface_elevated())
+                    .border_1()
+                    .border_color(theme::border())
+                    .shadow_lg()
+                    .child(item),
+            ),
+    )
+    .with_priority(2)
+    .into_any_element()
+}
+
+/// 新建 / 重命名歌单弹窗：轻量居中卡片，名称输入框 + 取消 / 确定。
+pub fn playlist_dialog(root: &Root, window: &Window, cx: &mut Context<Root>) -> AnyElement {
+    use gpui::deferred;
+
+    let Some(dialog) = &root.playlist_dialog else {
+        return div().into_any_element();
+    };
+    let is_create = matches!(&dialog.mode, PlaylistDialogMode::Create);
+    let submitting = dialog.submitting;
+    let error = dialog.error.clone();
+    let title = if is_create {
+        root.tr("新建歌单")
+    } else {
+        root.tr("重命名歌单")
+    };
+    let confirm_label = if submitting {
+        root.tr("保存中…")
+    } else if is_create {
+        root.tr("创建")
+    } else {
+        root.tr("确定")
+    };
+
+    let cancel = div()
+        .id("playlist-dialog-cancel")
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(theme::size::CONTROL))
+        .px(px(theme::space::LG))
+        .rounded(px(theme::radius::PILL))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::surface_hover()))
+        .on_click(cx.listener(|root, _event: &ClickEvent, _window, cx| {
+            root.cancel_playlist_dialog(cx);
+        }))
+        .child(
+            div()
+                .text_size(theme::Text::Small.size())
+                .text_color(theme::text_muted())
+                .child(root.tr("取消")),
+        );
+
+    let mut confirm = div()
+        .id("playlist-dialog-confirm")
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(theme::size::CONTROL))
+        .px(px(theme::space::LG))
+        .rounded(px(theme::radius::PILL))
+        .bg(if submitting {
+            theme::surface_hover()
+        } else {
+            theme::accent()
+        })
+        .cursor_pointer();
+    if !submitting {
+        confirm = confirm.hover(|style| style.opacity(0.9)).on_click(cx.listener(
+            |root, _event: &ClickEvent, _window, cx| {
+                root.submit_playlist_dialog(cx);
+            },
+        ));
+    }
+    let confirm = confirm.child(
+        div()
+            .text_size(theme::Text::Small.size())
+            .text_color(if submitting {
+                theme::text_muted()
+            } else {
+                theme::accent_foreground()
+            })
+            .child(confirm_label),
+    );
+
+    let mut card = div()
+        .w(px(360.0))
+        .flex()
+        .flex_col()
+        .gap(px(theme::space::LG))
+        .p(px(theme::space::XL))
+        .rounded(px(theme::radius::CARD))
+        .bg(theme::surface_elevated())
+        .border_1()
+        .border_color(theme::border())
+        .shadow_lg()
+        .child(
+            div()
+                .text_size(theme::Text::Title.size())
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(theme::text())
+                .child(title),
+        )
+        .child(
+            div().w_full().child(settings::settings_input_box(
+                "playlist-name-input",
+                root.tr("歌单名称").to_string(),
+                &root.playlist_name_field,
+                &root.playlist_name_focus,
+                InputSlot::PlaylistName,
+                &root.playlist_name_bounds,
+                false,
+                window,
+                cx,
+            )),
+        );
+    if let Some(error) = error {
+        card = card.child(
+            div()
+                .text_size(theme::Text::Small.size())
+                .text_color(theme::danger())
+                .child(error),
+        );
+    }
+    card = card.child(
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(theme::space::SM))
+            .child(cancel)
+            .child(confirm),
+    );
+    let card = card.occlude();
+
+    let scrim = div()
+        .id("playlist-dialog-scrim")
+        .absolute()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::black())
+        .opacity(0.55)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|root, _event, _window, cx| {
+                root.cancel_playlist_dialog(cx);
+            }),
+        );
+
+    deferred(
+        div()
+            .id("playlist-dialog-overlay")
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .child(scrim)
+            .child(card),
+    )
+    .with_priority(10)
+    .into_any_element()
+}
+
 /// 二维码点阵 → GPUI 画布（逐格 quad 绘制，比堆几百个 div 轻）。
 fn qr_canvas(matrix: Vec<Vec<bool>>) -> impl IntoElement {
     let modules = matrix.len();
@@ -1280,8 +1697,7 @@ fn qr_canvas(matrix: Vec<Vec<bool>>) -> impl IntoElement {
 
 /// 渲染内容区。
 pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl IntoElement {
-    let settings = &root.settings;
-    let logged_in = !settings.cookie.trim().is_empty();
+    let logged_in = !root.settings.cookie.trim().is_empty();
 
     let body = match root.nav {
         // 推荐页只有切队列时才会是可见加载态：失败后停在这里会永远转圈，
@@ -1295,21 +1711,18 @@ pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl 
         },
         Nav::Scenes => scenes::scenes_view(root, cx),
         Nav::Search => search::search_page(root, window, cx),
-        Nav::Liked => div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .gap(px(theme::space::SM))
-            .child(if !logged_in {
+        Nav::Liked => {
+            if !logged_in {
                 empty_state("heart", root.tr("登录后这里会显示你收藏的歌曲"))
             } else if root.loading_liked && root.liked.is_empty() {
                 loading_state(root.tr("正在读取我喜欢的音乐…"))
             } else if root.liked.is_empty() {
                 empty_state("heart", root.tr("还没有喜欢的歌曲"))
             } else {
-                let tracks = root.liked.clone();
-                let cover_url = tracks
+                let tracks = root.sync_liked_filtered_tracks();
+                let filter_active = !root.liked_filter_query().is_empty();
+                let cover_url = root
+                    .liked
                     .first()
                     .map(|track| track.cover.clone())
                     .unwrap_or_default();
@@ -1317,19 +1730,45 @@ pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl 
                     .iter()
                     .map(|track| track.duration_seconds.max(0))
                     .sum();
-                div()
+                let subtitle = if filter_active {
+                    root.localized(
+                        "匹配 {} / 共 {} 首",
+                        &[
+                            tracks.len().to_string(),
+                            root.liked.len().to_string(),
+                        ],
+                    )
+                } else {
+                    root.localized(
+                        "{} 首 · {}",
+                        &[tracks.len().to_string(), duration_of(total)],
+                    )
+                };
+                let toolbar = filter_input_bar(
+                    "liked-filter-input",
+                    "liked-filter-clear",
+                    root.tr("搜索歌曲、歌手或专辑").to_string(),
+                    &root.liked_filter_field,
+                    &root.liked_filter_focus,
+                    &root.liked_filter_bounds,
+                    InputSlot::LikedFilter,
+                    window,
+                    cx,
+                );
+                let mut page = div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.0))
-                    .gap(px(theme::space::LG))
-                    .child(scrolling_detail_page(
+                    .gap(px(theme::space::SM))
+                    .child(toolbar);
+                if tracks.is_empty() {
+                    page = page.child(empty_state("search", root.tr("没有匹配的歌曲")));
+                } else {
+                    page = page.child(scrolling_detail_page(
                         root,
                         root.tr("我喜欢的音乐").to_string(),
-                        root.localized(
-                            "{} 首 · {}",
-                            &[tracks.len().to_string(), duration_of(total)],
-                        ),
+                        subtitle,
                         cover_url,
                         "PLAYLIST",
                         tracks.clone(),
@@ -1339,10 +1778,12 @@ pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl 
                         &root.liked_detail_list,
                         DragTarget::LikedDetail,
                         cx,
-                    ))
-                    .into_any_element()
-            })
-            .into_any_element(),
+                    ));
+                }
+                page.into_any_element()
+            }
+        }
+        .into_any_element(),
         Nav::Library => match (&root.open_playlist, logged_in) {
             (Some(_), _) if root.loading_playlist_detail => div()
                 .flex()
@@ -1394,27 +1835,46 @@ pub fn render(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> impl 
             (None, true) if root.loading_library && root.playlists.is_empty() => {
                 loading_state(root.tr("正在读取歌单…"))
             }
-            (None, true) => div()
-                .id("library-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .gap(px(theme::space::SM))
-                .overflow_y_scroll()
-                .track_scroll(&root.playlist_grid_scroll)
-                // 按下时上报自己是这次拖动的目标；移动、松开由根元素统一收。
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(|root, event: &MouseDownEvent, _window, _cx| {
-                        root.begin_middle_drag_for(
-                            DragTarget::PlaylistGrid,
-                            f32::from(event.position.y),
-                        );
-                    }),
-                )
-                .child(playlist_grid(root, cx))
-                .into_any_element(),
+            (None, true) => {
+                let list_view = root.library_shows_list();
+                let filtered = root.filtered_playlists();
+                let toolbar = library_toolbar(root, window, cx);
+                let content = if root.playlists.is_empty() {
+                    if root.loading_library {
+                        loading_state(root.tr("正在读取歌单…"))
+                    } else {
+                        empty_state("list-music", root.tr("还没有歌单"))
+                    }
+                } else if filtered.is_empty() {
+                    empty_state("list-music", root.tr("没有匹配的歌单"))
+                } else if list_view {
+                    playlist_list(root, &filtered, cx)
+                } else {
+                    playlist_grid(root, &filtered, cx)
+                };
+                div()
+                    .id("library-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .gap(px(theme::space::SM))
+                    .overflow_y_scroll()
+                    .track_scroll(&root.playlist_grid_scroll)
+                    // 按下时上报自己是这次拖动的目标；移动、松开由根元素统一收。
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(|root, event: &MouseDownEvent, _window, _cx| {
+                            root.begin_middle_drag_for(
+                                DragTarget::PlaylistGrid,
+                                f32::from(event.position.y),
+                            );
+                        }),
+                    )
+                    .child(toolbar)
+                    .child(content)
+                    .into_any_element()
+            }
         },
         Nav::Artist => search::artist_page(root, cx),
         Nav::Album => search::album_page(root, cx),

@@ -73,6 +73,8 @@ pub struct PlaylistItem {
     pub cover: String,
     pub track_count: i64,
     pub creator: String,
+    /// 是否为当前账号自己创建的歌单（收藏 / 系统歌单不可重命名）。
+    pub owned: bool,
 }
 
 /// 音乐人（搜索结果 / 音乐人页）。

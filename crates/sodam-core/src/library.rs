@@ -453,6 +453,7 @@ fn scene_card(block: &serde_json::Value) -> Option<SceneCard> {
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or_default(),
                 creator: String::new(),
+                owned: false,
             },
             radio: None,
             inner_block_id,
@@ -481,6 +482,7 @@ fn scene_card(block: &serde_json::Value) -> Option<SceneCard> {
             cover,
             track_count: 0,
             creator: String::new(),
+            owned: false,
         },
         radio: Some(radio),
         inner_block_id,
@@ -667,6 +669,7 @@ fn playlist_item(playlist: &UserPlaylistItem) -> PlaylistItem {
         } else {
             playlist.owner.public_name.clone()
         },
+        owned: false,
     }
 }
 
@@ -871,6 +874,7 @@ pub fn search(
                     cover: playlist.cover.clone(),
                     track_count: playlist.track_count,
                     creator: playlist.creator.clone(),
+                    owned: false,
                 })
                 .collect();
             Ok(scoped_results(
@@ -1067,12 +1071,23 @@ pub fn user_playlists(session: &Session) -> anyhow::Result<Vec<PlaylistItem>> {
         .map_err(|err| wrap_err("读取我的歌单失败", err))?;
     Ok(playlists
         .into_iter()
-        .map(|playlist| PlaylistItem {
-            id: playlist.id,
-            title: playlist.name,
-            cover: playlist.cover,
-            track_count: playlist.track_count,
-            creator: playlist.creator,
+        .map(|playlist| {
+            // 服务端把「当前用户 id」放在 extra.user_id、歌单归属放在 extra.owner_id；
+            // type=1 是「我喜欢的音乐」系统歌单，不算可重命名的自建歌单。
+            let owned = playlist
+                .extra
+                .get("owner_id")
+                .zip(playlist.extra.get("user_id"))
+                .is_some_and(|(owner, user)| !owner.is_empty() && owner == user)
+                && playlist.extra.get("type").map(String::as_str) != Some("1");
+            PlaylistItem {
+                id: playlist.id,
+                title: playlist.name,
+                cover: playlist.cover,
+                track_count: playlist.track_count,
+                creator: playlist.creator,
+                owned,
+            }
         })
         .collect())
 }
@@ -1114,6 +1129,7 @@ pub fn collected_playlists_and_albums(session: &Session) -> anyhow::Result<Vec<P
             cover: item.cover_url(),
             track_count: 0,
             creator: String::new(),
+            owned: false,
         })
         .collect())
 }
@@ -1167,6 +1183,62 @@ pub fn append_playlist_track(
         .append_playlist_media(playlist_id, &media)
         .map(|_| ())
         .map_err(|err| wrap_err("加入歌单失败", err))
+}
+
+/// 歌单名称的字符上限（与服务端客户端校验一致，按 Unicode 字符数算）。
+pub const PLAYLIST_NAME_MAX_CHARS: usize = 30;
+
+fn validate_playlist_name(name: &str) -> anyhow::Result<&str> {
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty(), "歌单名称不能为空");
+    anyhow::ensure!(
+        name.chars().count() <= PLAYLIST_NAME_MAX_CHARS,
+        "歌单名称最多 {PLAYLIST_NAME_MAX_CHARS} 个字符"
+    );
+    Ok(name)
+}
+
+fn ensure_playlist_write_ok(response: &serde_json::Value, context: &str) -> anyhow::Result<()> {
+    if libresoda::soda::playlist_edit::response_is_ok(response) {
+        return Ok(());
+    }
+    let message = libresoda::soda::playlist_edit::response_error_message(response);
+    let code = response
+        .pointer("/status_code")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    anyhow::bail!("{context}：{message}（错误码 {code}）")
+}
+
+/// 新建一个空歌单（默认非私密），返回新歌单 id。
+pub fn create_playlist(session: &Session, name: &str) -> anyhow::Result<String> {
+    let name = validate_playlist_name(name)?;
+    let response = libresoda::soda::playlist_edit::create_playlist_response(
+        session.soda(),
+        name,
+        false,
+        &[],
+    )
+    .map_err(|err| wrap_err("新建歌单失败", err))?;
+    ensure_playlist_write_ok(&response, "新建歌单失败")?;
+    let id = libresoda::soda::playlist_edit::extract_playlist_id(&response);
+    anyhow::ensure!(!id.trim().is_empty(), "新建歌单失败：服务端没有返回歌单 ID");
+    Ok(id)
+}
+
+/// 重命名自己创建的歌单。
+pub fn rename_playlist(session: &Session, playlist_id: &str, name: &str) -> anyhow::Result<()> {
+    let name = validate_playlist_name(name)?;
+    let response = libresoda::soda::playlist_edit::update_playlist_info(
+        session.soda(),
+        playlist_id,
+        Some(name),
+        None,
+        None,
+        None,
+    )
+    .map_err(|err| wrap_err("重命名歌单失败", err))?;
+    ensure_playlist_write_ok(&response, "重命名歌单失败")
 }
 
 #[cfg(test)]
