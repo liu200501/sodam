@@ -1952,8 +1952,7 @@ impl Root {
             }
         }
     }
-
-    }
+}
 
 impl EntityInputHandler for Root {
     fn text_for_range(
