@@ -1953,14 +1953,7 @@ impl Root {
         }
     }
 
-    /// 签名服务表单的两个输入框是否任一持有焦点（#321）。
-    pub(crate) fn signer_input_focused(&self, window: &Window) -> bool {
-        matches!(
-            self.focused_input_slot(window),
-            Some(InputSlot::SignerUrl) | Some(InputSlot::SignerToken)
-        )
     }
-}
 
 impl EntityInputHandler for Root {
     fn text_for_range(
